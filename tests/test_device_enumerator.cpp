@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -31,12 +35,16 @@ platform::ProcessResult process_error(platform::ProcessError error, std::string 
 }  // namespace
 
 TEST(DeviceEnumerator, CombinesAdbAndFastbootResults) {
+  std::mutex mutex;
   std::vector<std::vector<std::string>> calls;
-  std::chrono::milliseconds seen_timeout{0};
+  std::atomic<long long> seen_timeout{0};
   platform::Runner runner = [&](const std::vector<std::string>& argv,
                                 const platform::ProcessOptions& options) {
-    calls.push_back(argv);
-    seen_timeout = options.timeout;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      calls.push_back(argv);
+    }
+    seen_timeout.store(options.timeout.count());
     if (argv.front() == "adb") {
       return ok_result("List of devices attached\nDUP\tdevice\nADBONLY\toffline\n");
     }
@@ -54,13 +62,19 @@ TEST(DeviceEnumerator, CombinesAdbAndFastbootResults) {
   ASSERT_TRUE(result.ok()) << result.error().message;
   const auto& enumerated = result.value();
   ASSERT_EQ(enumerated.devices.size(), 4u);
-  EXPECT_EQ(seen_timeout.count(), 1234);
+  EXPECT_EQ(seen_timeout.load(), 1234);
   ASSERT_EQ(calls.size(), 2u);
 
   const std::vector<std::string> expected_adb{"adb", "devices", "-l"};
   const std::vector<std::string> expected_fastboot{"fastboot", "devices", "-l"};
-  EXPECT_EQ(calls[0], expected_adb);
-  EXPECT_EQ(calls[1], expected_fastboot);
+  bool saw_adb = false;
+  bool saw_fastboot = false;
+  for (const auto& call : calls) {
+    saw_adb = saw_adb || call == expected_adb;
+    saw_fastboot = saw_fastboot || call == expected_fastboot;
+  }
+  EXPECT_TRUE(saw_adb);
+  EXPECT_TRUE(saw_fastboot);
 
   EXPECT_EQ(enumerated.devices[0].transport, domain::DeviceTransport::Adb);
   EXPECT_EQ(enumerated.devices[1].state, domain::DeviceState::Offline);
@@ -74,10 +88,14 @@ TEST(DeviceEnumerator, CombinesAdbAndFastbootResults) {
 }
 
 TEST(DeviceEnumerator, UsesConfiguredToolPaths) {
+  std::mutex mutex;
   std::vector<std::vector<std::string>> calls;
   platform::Runner runner = [&](const std::vector<std::string>& argv,
                                 const platform::ProcessOptions&) {
-    calls.push_back(argv);
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      calls.push_back(argv);
+    }
     if (argv.front() == "/custom/adb") {
       return ok_result("List of devices attached\n");
     }
@@ -92,8 +110,46 @@ TEST(DeviceEnumerator, UsesConfiguredToolPaths) {
   auto result = enumerator.enumerate(tools, {});
   ASSERT_TRUE(result.ok()) << result.error().message;
   ASSERT_EQ(calls.size(), 2u);
-  EXPECT_EQ(calls[0].front(), "/custom/adb");
-  EXPECT_EQ(calls[1].front(), "/custom/fastboot");
+  bool saw_adb = false;
+  bool saw_fastboot = false;
+  for (const auto& call : calls) {
+    saw_adb = saw_adb || call.front() == "/custom/adb";
+    saw_fastboot = saw_fastboot || call.front() == "/custom/fastboot";
+  }
+  EXPECT_TRUE(saw_adb);
+  EXPECT_TRUE(saw_fastboot);
+}
+
+TEST(DeviceEnumerator, RunsAdbAndFastbootConcurrently) {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool fastboot_started = false;
+  std::atomic<bool> adb_saw_fastboot{false};
+
+  platform::Runner runner = [&](const std::vector<std::string>& argv,
+                                const platform::ProcessOptions&) {
+    if (argv.front() == "fastboot") {
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        fastboot_started = true;
+      }
+      cv.notify_all();
+      return ok_result();
+    }
+    if (argv.front() == "adb") {
+      std::unique_lock<std::mutex> lock(mutex);
+      const bool started =
+          cv.wait_for(lock, 2s, [&] { return fastboot_started; });
+      adb_saw_fastboot.store(started);
+      return ok_result("List of devices attached\n");
+    }
+    return ok_result();
+  };
+
+  services::DeviceEnumerator enumerator(runner);
+  auto result = enumerator.enumerate(domain::ToolPaths{}, {});
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(adb_saw_fastboot.load());
 }
 
 TEST(DeviceEnumerator, MapsToolNotFound) {
@@ -170,12 +226,15 @@ TEST(DeviceEnumerator, MapsCancelledAndPreservesCapturedOutput) {
   EXPECT_NE(result.error().detail.find("cancelled stderr"), std::string::npos);
 }
 
-TEST(DeviceEnumerator, PropagatesParseErrorAndDoesNotRunFastboot) {
-  int calls = 0;
-  platform::Runner runner = [&](const std::vector<std::string>&,
+TEST(DeviceEnumerator, PropagatesAdbParseError) {
+  std::atomic<int> calls{0};
+  platform::Runner runner = [&](const std::vector<std::string>& argv,
                                 const platform::ProcessOptions&) {
     ++calls;
-    return ok_result("not an adb devices output\n");
+    if (argv.front() == "adb") {
+      return ok_result("not an adb devices output\n");
+    }
+    return ok_result();
   };
 
   services::DeviceEnumerator enumerator(runner);
@@ -184,7 +243,37 @@ TEST(DeviceEnumerator, PropagatesParseErrorAndDoesNotRunFastboot) {
   EXPECT_EQ(result.error().code, core::ExitCode::ParseError);
   EXPECT_NE(result.error().message.find("List of devices attached"), std::string::npos);
   EXPECT_NE(result.error().detail.find("not an adb devices output"), std::string::npos);
-  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(calls.load(), 2);
+}
+
+TEST(DeviceEnumerator, CancellationTakesPriorityOverAdbError) {
+  platform::Runner runner = [](const std::vector<std::string>& argv,
+                               const platform::ProcessOptions&) {
+    if (argv.front() == "adb") {
+      return process_error(platform::ProcessError::ToolNotFound, "adb not found");
+    }
+    return process_error(platform::ProcessError::Cancelled, "cancelled");
+  };
+
+  services::DeviceEnumerator enumerator(runner);
+  auto result = enumerator.enumerate(domain::ToolPaths{}, {});
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, core::ExitCode::Cancelled);
+  EXPECT_NE(result.error().message.find("fastboot was cancelled"), std::string::npos);
+}
+
+TEST(DeviceEnumerator, ConvertsRunnerExceptionToInternalError) {
+  platform::Runner runner = [](const std::vector<std::string>&,
+                               const platform::ProcessOptions&) -> platform::ProcessResult {
+    throw std::runtime_error("runner exploded");
+  };
+
+  services::DeviceEnumerator enumerator(runner);
+  auto result = enumerator.enumerate(domain::ToolPaths{}, {});
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, core::ExitCode::Internal);
+  EXPECT_NE(result.error().message.find("device observation failed"), std::string::npos);
+  EXPECT_NE(result.error().detail.find("runner exploded"), std::string::npos);
 }
 
 TEST(DeviceEnumerator, WarnsWhenOutputWasTruncated) {

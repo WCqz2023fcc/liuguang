@@ -247,6 +247,177 @@ TEST(CliDevices, ParseFailureReturnsExitCode8) {
   EXPECT_NE(result.stderr_text.find("garbage output"), std::string::npos);
 }
 
+TEST(CliDevices, SerialFiltersDevices) {
+  FakeTools tools;
+  const auto adb = tools.write_tool(
+      "adb", "List of devices attached\nA\tdevice product:foo\nB\toffline\n");
+  const auto fastboot = tools.write_tool("fastboot", "");
+
+  const auto result =
+      run_ft({"--serial", "A", "devices", "--json", "--adb-path", adb.string(),
+              "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  ASSERT_EQ(document["devices"].size(), 1u);
+  EXPECT_EQ(json_string(document["devices"][0]["serial"]), "A");
+}
+
+TEST(CliDevices, UnknownSerialReturnsExitCode4) {
+  FakeTools tools;
+  const auto adb = tools.write_tool("adb", "List of devices attached\nA\tdevice\n");
+  const auto fastboot = tools.write_tool("fastboot", "");
+
+  const auto result = run_ft({"devices", "--serial", "MISSING", "--adb-path", adb.string(),
+                              "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 4);
+  EXPECT_NE(result.stderr_text.find("MISSING"), std::string::npos);
+  EXPECT_NE(result.stderr_text.find("A"), std::string::npos);
+}
+
+TEST(CliWait, ReachesTargetAndWritesJson) {
+  FakeTools tools;
+  const auto adb = tools.write_tool("adb", "List of devices attached\n");
+  const auto fastboot = tools.write_tool("fastboot", "SERIAL\tfastboot\n");
+
+  const auto result = run_ft({"wait", "fastboot", "--serial", "SERIAL", "--json",
+                              "--adb-path", adb.string(), "--fastboot-path",
+                              fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_TRUE(document["reached"].get<bool>());
+  EXPECT_EQ(json_string(document["serial"]), "SERIAL");
+  EXPECT_EQ(json_string(document["target"]), "fastboot");
+  EXPECT_EQ(json_string(document["last_state"]), "fastboot");
+  EXPECT_EQ(document["polls"].get<int>(), 1);
+  EXPECT_TRUE(document["warnings"].empty());
+}
+
+TEST(CliWait, HumanOutputOnSuccess) {
+  FakeTools tools;
+  const auto adb = tools.write_tool("adb", "List of devices attached\n");
+  const auto fastboot = tools.write_tool("fastboot", "SERIAL\tfastboot\n");
+
+  const auto result = run_ft({"wait", "fastboot", "--serial", "SERIAL", "--adb-path",
+                              adb.string(), "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  EXPECT_NE(result.stdout_text.find("device 'SERIAL' is in state 'fastboot'"),
+            std::string::npos);
+}
+
+TEST(CliWait, SingleDeviceWithoutSerialIsSelectedAndMatchesDeviceState) {
+  FakeTools tools;
+  const auto adb = tools.write_tool("adb", "List of devices attached\nSERIAL\tdevice\n");
+  const auto fastboot = tools.write_tool("fastboot", "");
+
+  const auto result = run_ft(
+      {"wait", "device", "--adb-path", adb.string(), "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  EXPECT_NE(result.stdout_text.find("device 'SERIAL' is in state 'device'"),
+            std::string::npos);
+}
+
+TEST(CliWait, MultipleDevicesWithoutSerialReturnsExitCode5) {
+  FakeTools tools;
+  const auto adb = tools.write_tool(
+      "adb", "List of devices attached\nA\tdevice\nB\tdevice\n");
+  const auto fastboot = tools.write_tool("fastboot", "");
+
+  const auto result = run_ft(
+      {"wait", "fastboot", "--adb-path", adb.string(), "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 5);
+  EXPECT_NE(result.stderr_text.find("A"), std::string::npos);
+  EXPECT_NE(result.stderr_text.find("B"), std::string::npos);
+}
+
+TEST(CliWait, NoDevicesReturnsExitCode4) {
+  FakeTools tools;
+  const auto adb = tools.write_tool("adb", "List of devices attached\n");
+  const auto fastboot = tools.write_tool("fastboot", "");
+
+  const auto result = run_ft(
+      {"wait", "fastboot", "--adb-path", adb.string(), "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 4);
+  EXPECT_NE(result.stderr_text.find("no devices detected"), std::string::npos);
+}
+
+TEST(CliWait, MissingSerialReturnsExitCode4) {
+  FakeTools tools;
+  const auto adb = tools.write_tool("adb", "List of devices attached\nA\tdevice\n");
+  const auto fastboot = tools.write_tool("fastboot", "");
+
+  const auto result = run_ft({"wait", "fastboot", "--serial", "MISSING", "--adb-path",
+                              adb.string(), "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 4);
+  EXPECT_NE(result.stderr_text.find("MISSING"), std::string::npos);
+}
+
+TEST(CliWait, TimeoutReturnsExitCode6AndLastObservation) {
+  FakeTools tools;
+  const auto adb = tools.write_tool("adb", "List of devices attached\nSERIAL\tdevice\n");
+  const auto fastboot = tools.write_tool("fastboot", "");
+
+  const auto result = run_ft(
+      {"wait", "fastboot", "--serial", "SERIAL", "--timeout-ms", "200",
+       "--poll-interval-ms", "100", "--json", "--adb-path", adb.string(),
+       "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 6);
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_FALSE(document["reached"].get<bool>());
+  EXPECT_EQ(json_string(document["last_state"]), "device");
+  EXPECT_NE(result.stderr_text.find("timed out waiting for device 'SERIAL'"),
+            std::string::npos);
+}
+
+TEST(CliWait, DryRunPrintsObservationCommandsWithoutExecuting) {
+  const auto result = run_ft({"wait", "fastboot", "--dry-run", "--json", "--adb-path",
+                              "/nonexistent/ft-adb", "--fastboot-path",
+                              "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  ASSERT_EQ(document["commands"].size(), 2u);
+  EXPECT_EQ(json_string(document["commands"][0][0]), "/nonexistent/ft-adb");
+
+  const auto text_result =
+      run_ft({"wait", "fastboot", "--dry-run", "--adb-path", "/nonexistent/ft-adb",
+              "--fastboot-path", "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(text_result.error, platform::ProcessError::None);
+  ASSERT_EQ(text_result.exit_code, 0) << text_result.stderr_text;
+  EXPECT_NE(text_result.stdout_text.find("/nonexistent/ft-adb devices -l"),
+            std::string::npos);
+}
+
+TEST(CliWait, FastbootdTargetIsRejectedUntilObservable) {
+  const auto result = run_ft({"wait", "fastbootd"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 2);
+  EXPECT_NE(result.stderr_text.find("fastbootd"), std::string::npos);
+  EXPECT_NE(result.stderr_text.find("not observable"), std::string::npos);
+}
+
+TEST(CliWait, InvalidTargetReturnsExitCode2) {
+  const auto result = run_ft({"wait", "mystery"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 2);
+  EXPECT_NE(result.stderr_text.find("invalid target state"), std::string::npos);
+}
+
+TEST(CliWait, PollIntervalBelowMinimumReturnsExitCode2) {
+  const auto result = run_ft({"wait", "fastboot", "--poll-interval-ms", "10"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 2);
+  EXPECT_NE(result.stderr_text.find("100"), std::string::npos);
+}
+
 TEST(CliBasics, VersionAndNoArguments) {
   const auto version = run_ft({"version"});
   ASSERT_EQ(version.error, platform::ProcessError::None);

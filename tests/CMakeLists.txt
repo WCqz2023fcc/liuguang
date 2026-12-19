@@ -12,7 +12,9 @@ add_executable(ft_tests
   test_process.cpp
   test_output_parser.cpp
   test_command_builder.cpp
+  test_device_state.cpp
   test_device_enumerator.cpp
+  test_device_service.cpp
   test_cli.cpp
 )
 target_link_libraries(ft_tests PRIVATE ft_core ft_json GTest::gtest_main)

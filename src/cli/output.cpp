@@ -10,6 +10,7 @@
 
 #include "nlohmann/json.hpp"
 #include "platform/process.h"
+#include "services/device_service.h"
 
 namespace ft::cli {
 namespace {
@@ -20,6 +21,15 @@ std::string clean(std::string_view value) {
 
 std::string dump_json(const nlohmann::json& document) {
   return document.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+std::vector<std::string> clean_list(const std::vector<std::string>& values) {
+  std::vector<std::string> cleaned;
+  cleaned.reserve(values.size());
+  for (const auto& value : values) {
+    cleaned.push_back(clean(value));
+  }
+  return cleaned;
 }
 
 bool is_safe_shell_char(char c) {
@@ -137,12 +147,7 @@ void print_devices(const std::vector<domain::Device>& devices,
       item["properties"] = std::move(properties);
       document["devices"].push_back(std::move(item));
     }
-    std::vector<std::string> clean_warnings;
-    clean_warnings.reserve(warnings.size());
-    for (const auto& warning : warnings) {
-      clean_warnings.push_back(clean(warning));
-    }
-    document["warnings"] = std::move(clean_warnings);
+    document["warnings"] = clean_list(warnings);
     std::cout << dump_json(document) << '\n';
     return;
   }
@@ -172,6 +177,32 @@ void print_devices(const std::vector<domain::Device>& devices,
               << std::setw(static_cast<int>(transport_width))
               << domain::to_string(device.transport) << "  " << join_properties(device.properties)
               << '\n';
+  }
+}
+
+void print_wait_result(const services::WaitResult& result, bool json) {
+  if (json) {
+    nlohmann::json document;
+    document["reached"] = result.reached;
+    document["serial"] = clean(result.serial);
+    document["target"] = std::string(domain::to_string(result.target));
+    if (result.target_device) {
+      document["last_state"] = std::string(domain::to_string(result.target_device->state));
+    } else {
+      document["last_state"] = nullptr;
+    }
+    document["polls"] = result.polls;
+    document["warnings"] = clean_list(result.warnings);
+    std::cout << dump_json(document) << '\n';
+    return;
+  }
+
+  print_warnings(result.warnings);
+  if (result.reached) {
+    const domain::DeviceState state =
+        result.target_device ? result.target_device->state : result.target;
+    std::cout << "device '" << clean(result.serial) << "' is in state '"
+              << domain::to_string(state) << "'\n";
   }
 }
 

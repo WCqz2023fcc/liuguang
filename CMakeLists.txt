@@ -7,6 +7,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(FT_BUILD_TESTS "Build tests" ON)
 
+find_package(Threads REQUIRED)
+
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   set(FT_WARNINGS -Wall -Wextra -Wpedantic -Wconversion)
 endif()
@@ -24,14 +26,17 @@ target_include_directories(ft_json INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/third_p
 add_library(ft_core STATIC
   src/core/version.cpp
   src/domain/device.cpp
+  src/domain/device_state.cpp
   src/domain/command.cpp
   src/domain/output_parser.cpp
   src/services/device_enumerator.cpp
+  src/services/device_service.cpp
   ${FT_PLATFORM_SOURCES}
 )
 target_include_directories(ft_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(ft_core PUBLIC FT_VERSION="${PROJECT_VERSION}")
 target_compile_options(ft_core PRIVATE ${FT_WARNINGS})
+target_link_libraries(ft_core PUBLIC Threads::Threads)
 
 include(FetchContent)
 
@@ -48,6 +53,7 @@ endif()
 add_executable(ft
   src/cli/main.cpp
   src/cli/devices_command.cpp
+  src/cli/wait_command.cpp
   src/cli/output.cpp
 )
 target_link_libraries(ft PRIVATE ft_core CLI11::CLI11 ft_json)
