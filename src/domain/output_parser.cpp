@@ -146,13 +146,31 @@ core::Result<DeviceParseResult> parse_fastboot_devices(std::string_view output) 
           "fastboot devices", line_number, "device has no permissions; check udev rules"));
       continue;
     }
-    if (!lines[i].empty() && core::is_ascii_space(lines[i].front())) {
+    const auto tokens = core::split_whitespace(trimmed);
+    const bool indented = !lines[i].empty() && core::is_ascii_space(lines[i].front());
+    if (indented) {
+      // fastboot 34.0.5-debian prints the -l properties on an indented
+      // continuation line (" usb:2-3") after the serial/state line. Attach
+      // such lines to the previous device; an indented state line still has
+      // an empty serial and remains an error.
+      bool all_properties = !tokens.empty();
+      for (const auto& token : tokens) {
+        const std::size_t colon = token.find(':');
+        if (colon == std::string::npos || colon == 0) {
+          all_properties = false;
+          break;
+        }
+      }
+      if (all_properties && !result.devices.empty()) {
+        parse_properties(tokens, 0, result.devices.back(), "fastboot devices", line_number,
+                         result.warnings);
+        continue;
+      }
       return parse_error(line_message("fastboot devices", line_number,
                                       "empty serial: '" + abbreviate(trimmed) + "'"),
                          output);
     }
 
-    const auto tokens = core::split_whitespace(trimmed);
     Device device;
     if (tokens.size() == 1) {
       // Some fastboot versions print only the serial; the state is implied.

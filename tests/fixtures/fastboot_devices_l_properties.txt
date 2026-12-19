@@ -1,0 +1,4 @@
+ff4a1341               fastboot
+ usb:2-3
+R58M123456A            fastboot
+ usb:1-1

@@ -171,6 +171,33 @@ TEST(ParseFastbootDevices, AcceptsSerialOnlyLine) {
   EXPECT_TRUE(result.value().devices[0].raw_state.empty());
 }
 
+TEST(ParseFastbootDevices, AcceptsIndentedPropertyContinuationLines) {
+  auto result = parse_fastboot_devices(read_fixture("fastboot_devices_l_properties.txt"));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& parsed = result.value();
+  ASSERT_EQ(parsed.devices.size(), 2u);
+  EXPECT_EQ(parsed.devices[0].serial, "ff4a1341");
+  EXPECT_EQ(parsed.devices[0].state, DeviceState::Fastboot);
+  EXPECT_EQ(parsed.devices[0].properties.at("usb"), "2-3");
+  EXPECT_EQ(parsed.devices[1].serial, "R58M123456A");
+  EXPECT_EQ(parsed.devices[1].properties.at("usb"), "1-1");
+  EXPECT_TRUE(parsed.warnings.empty());
+}
+
+TEST(ParseFastbootDevices, RejectsOrphanPropertyAndIndentedStateLines) {
+  auto orphan = parse_fastboot_devices(" usb:2-3\n");
+  ASSERT_FALSE(orphan.ok());
+  EXPECT_EQ(orphan.error().code, ErrorCode::ParseError);
+  EXPECT_NE(orphan.error().message.find("empty serial"), std::string::npos);
+  EXPECT_NE(orphan.error().message.find("line 1"), std::string::npos);
+
+  auto indented_state = parse_fastboot_devices("R58M123456A\tfastboot\n fastboot\n");
+  ASSERT_FALSE(indented_state.ok());
+  EXPECT_EQ(indented_state.error().code, ErrorCode::ParseError);
+  EXPECT_NE(indented_state.error().message.find("empty serial"), std::string::npos);
+  EXPECT_NE(indented_state.error().message.find("line 2"), std::string::npos);
+}
+
 TEST(ParseFastbootDevices, RejectsEmptySerialLine) {
   auto result = parse_fastboot_devices(read_fixture("fastboot_devices_bad.txt"));
   ASSERT_FALSE(result.ok());
