@@ -11,6 +11,7 @@
 #include "core/error.h"
 #include "platform/process.h"
 #include "services/device_enumerator.h"
+#include "test_util.h"
 
 using namespace ft;
 using namespace std::chrono_literals;
@@ -123,23 +124,26 @@ TEST(DeviceEnumerator, UsesConfiguredToolPaths) {
 TEST(DeviceEnumerator, RunsAdbAndFastbootConcurrently) {
   std::mutex mutex;
   std::condition_variable cv;
+  bool adb_started = false;
   bool fastboot_started = false;
   std::atomic<bool> adb_saw_fastboot{false};
+  std::atomic<bool> fastboot_saw_adb{false};
 
   platform::Runner runner = [&](const std::vector<std::string>& argv,
                                 const platform::ProcessOptions&) {
     if (argv.front() == "fastboot") {
-      {
-        std::lock_guard<std::mutex> lock(mutex);
-        fastboot_started = true;
-      }
+      std::unique_lock<std::mutex> lock(mutex);
+      fastboot_started = true;
       cv.notify_all();
+      const bool started = cv.wait_for(lock, 2s, [&] { return adb_started; });
+      fastboot_saw_adb.store(started);
       return ok_result();
     }
     if (argv.front() == "adb") {
       std::unique_lock<std::mutex> lock(mutex);
-      const bool started =
-          cv.wait_for(lock, 2s, [&] { return fastboot_started; });
+      adb_started = true;
+      cv.notify_all();
+      const bool started = cv.wait_for(lock, 2s, [&] { return fastboot_started; });
       adb_saw_fastboot.store(started);
       return ok_result("List of devices attached\n");
     }
@@ -150,6 +154,7 @@ TEST(DeviceEnumerator, RunsAdbAndFastbootConcurrently) {
   auto result = enumerator.enumerate(domain::ToolPaths{}, {});
   ASSERT_TRUE(result.ok()) << result.error().message;
   EXPECT_TRUE(adb_saw_fastboot.load());
+  EXPECT_TRUE(fastboot_saw_adb.load());
 }
 
 TEST(DeviceEnumerator, MapsToolNotFound) {
@@ -162,10 +167,10 @@ TEST(DeviceEnumerator, MapsToolNotFound) {
   services::DeviceEnumerator enumerator(runner);
   auto result = enumerator.enumerate(domain::ToolPaths{}, {});
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::ToolNotFound);
+  EXPECT_EQ(result.error().code, core::ErrorCode::ToolNotFound);
   EXPECT_NE(result.error().message.find("adb"), std::string::npos);
-  EXPECT_NE(result.error().message.find("--adb-path"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("PATH="), std::string::npos);
+  EXPECT_NE(result.error().hint.find("--adb-path"), std::string::npos);
+  EXPECT_TRUE(error_context_contains(result.error(), "PATH="));
 }
 
 TEST(DeviceEnumerator, MapsNonZeroExitWithOutputTail) {
@@ -181,10 +186,10 @@ TEST(DeviceEnumerator, MapsNonZeroExitWithOutputTail) {
   services::DeviceEnumerator enumerator(runner);
   auto result = enumerator.enumerate(domain::ToolPaths{}, {});
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::General);
+  EXPECT_EQ(result.error().code, core::ErrorCode::NonZeroExit);
   EXPECT_NE(result.error().message.find("status 1"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("cannot connect to daemon"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("stdout detail"), std::string::npos);
+  EXPECT_TRUE(error_context_contains(result.error(), "cannot connect to daemon"));
+  EXPECT_TRUE(error_context_contains(result.error(), "stdout detail"));
 }
 
 TEST(DeviceEnumerator, MapsTimeoutAndPreservesCapturedOutput) {
@@ -200,11 +205,11 @@ TEST(DeviceEnumerator, MapsTimeoutAndPreservesCapturedOutput) {
   services::DeviceEnumerator enumerator(runner);
   auto result = enumerator.enumerate(domain::ToolPaths{}, {});
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::Timeout);
+  EXPECT_EQ(result.error().code, core::ErrorCode::Timeout);
   EXPECT_NE(result.error().message.find("adb timed out"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("10000"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("partial stdout"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("partial stderr"), std::string::npos);
+  EXPECT_TRUE(error_context_contains(result.error(), "10000"));
+  EXPECT_TRUE(error_context_contains(result.error(), "partial stdout"));
+  EXPECT_TRUE(error_context_contains(result.error(), "partial stderr"));
 }
 
 TEST(DeviceEnumerator, MapsCancelledAndPreservesCapturedOutput) {
@@ -220,10 +225,10 @@ TEST(DeviceEnumerator, MapsCancelledAndPreservesCapturedOutput) {
   services::DeviceEnumerator enumerator(runner);
   auto result = enumerator.enumerate(domain::ToolPaths{}, {});
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::Cancelled);
+  EXPECT_EQ(result.error().code, core::ErrorCode::Cancelled);
   EXPECT_NE(result.error().message.find("adb was cancelled"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("cancelled stdout"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("cancelled stderr"), std::string::npos);
+  EXPECT_TRUE(error_context_contains(result.error(), "cancelled stdout"));
+  EXPECT_TRUE(error_context_contains(result.error(), "cancelled stderr"));
 }
 
 TEST(DeviceEnumerator, PropagatesAdbParseError) {
@@ -240,9 +245,9 @@ TEST(DeviceEnumerator, PropagatesAdbParseError) {
   services::DeviceEnumerator enumerator(runner);
   auto result = enumerator.enumerate(domain::ToolPaths{}, {});
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::ParseError);
+  EXPECT_EQ(result.error().code, core::ErrorCode::ParseError);
   EXPECT_NE(result.error().message.find("List of devices attached"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("not an adb devices output"), std::string::npos);
+  EXPECT_TRUE(error_context_contains(result.error(), "not an adb devices output"));
   EXPECT_EQ(calls.load(), 2);
 }
 
@@ -258,7 +263,7 @@ TEST(DeviceEnumerator, CancellationTakesPriorityOverAdbError) {
   services::DeviceEnumerator enumerator(runner);
   auto result = enumerator.enumerate(domain::ToolPaths{}, {});
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::Cancelled);
+  EXPECT_EQ(result.error().code, core::ErrorCode::Cancelled);
   EXPECT_NE(result.error().message.find("fastboot was cancelled"), std::string::npos);
 }
 
@@ -271,9 +276,9 @@ TEST(DeviceEnumerator, ConvertsRunnerExceptionToInternalError) {
   services::DeviceEnumerator enumerator(runner);
   auto result = enumerator.enumerate(domain::ToolPaths{}, {});
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::Internal);
+  EXPECT_EQ(result.error().code, core::ErrorCode::Internal);
   EXPECT_NE(result.error().message.find("device observation failed"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("runner exploded"), std::string::npos);
+  EXPECT_TRUE(error_context_contains(result.error(), "runner exploded"));
 }
 
 TEST(DeviceEnumerator, WarnsWhenOutputWasTruncated) {
@@ -323,6 +328,6 @@ TEST(DeviceEnumerator, MapsFastbootToolNotFoundWithItsOwnHint) {
   services::DeviceEnumerator enumerator(runner);
   auto result = enumerator.enumerate(domain::ToolPaths{}, {});
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::ToolNotFound);
-  EXPECT_NE(result.error().message.find("--fastboot-path"), std::string::npos);
+  EXPECT_EQ(result.error().code, core::ErrorCode::ToolNotFound);
+  EXPECT_NE(result.error().hint.find("--fastboot-path"), std::string::npos);
 }

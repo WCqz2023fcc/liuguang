@@ -11,8 +11,10 @@ namespace ft::cli {
 
 int run_devices(const DevicesOptions& options) {
   if (options.serial.has_value() && options.serial->empty()) {
-    print_error(core::Error{core::ExitCode::Usage, "--serial must not be empty", ""});
-    return core::exit_code_value(core::ExitCode::Usage);
+    print_error(core::Error{core::ErrorCode::Usage, "--serial must not be empty",
+                            "provide a valid device serial"},
+                options.json);
+    return core::exit_code_value(core::ErrorCode::Usage);
   }
 
   domain::AdbCommandBuilder adb(options.tools.adb);
@@ -32,8 +34,15 @@ int run_devices(const DevicesOptions& options) {
   if (!options.serial) {
     auto result = service.enumerate(options.tools, process_options);
     if (!result.ok()) {
-      print_error(result.error());
+      print_error(result.error(), options.json);
       return core::exit_code_value(result.error().code);
+    }
+    if (result.value().devices.empty()) {
+      const core::Error error{core::ErrorCode::NoDevice, "no devices detected",
+                              "connect a device and check USB debugging/authorization",
+                              result.value().warnings};
+      print_error(error, options.json);
+      return core::exit_code_value(error.code);
     }
     print_devices(result.value().devices, result.value().warnings, options.json);
     return 0;
@@ -41,13 +50,13 @@ int run_devices(const DevicesOptions& options) {
 
   auto listed = service.list(options.tools, process_options);
   if (!listed.ok()) {
-    print_error(listed.error());
+    print_error(listed.error(), options.json);
     return core::exit_code_value(listed.error().code);
   }
 
   auto selected = domain::select_device(listed.value().devices, options.serial);
   if (!selected.ok()) {
-    print_error(selected.error());
+    print_error(selected.error(), options.json);
     return core::exit_code_value(selected.error().code);
   }
 

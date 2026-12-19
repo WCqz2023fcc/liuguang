@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <optional>
 #include <string>
 #include <utility>
@@ -7,9 +8,10 @@
 
 #include "core/error.h"
 #include "domain/device_state.h"
+#include "test_util.h"
 
 using namespace ft::domain;
-using ft::core::ExitCode;
+using ft::core::ErrorCode;
 
 namespace {
 
@@ -93,11 +95,17 @@ TEST(DeviceGroup, MatchesEffectiveStateOnly) {
   EXPECT_FALSE(group_matches(adb_only.devices[0], DeviceState::Recovery));
 }
 
-TEST(DeviceSelection, NoDevicesIsDeviceNotFound) {
+TEST(DeviceSelection, NoDevicesIsNoDevice) {
   const auto result = select_device({}, std::nullopt);
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, ExitCode::DeviceNotFound);
+  EXPECT_EQ(result.error().code, ErrorCode::NoDevice);
   EXPECT_NE(result.error().message.find("no devices"), std::string::npos);
+}
+
+TEST(DeviceSelection, NoDevicesWithSerialIsStillNoDevice) {
+  const auto result = select_device({}, std::string("SERIAL"));
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, ErrorCode::NoDevice);
 }
 
 TEST(DeviceSelection, SingleDeviceIsSelectedWithoutSerial) {
@@ -112,10 +120,10 @@ TEST(DeviceSelection, MultipleDevicesRequireSerial) {
   const auto groups = make_groups();
   const auto result = select_device(groups, std::nullopt);
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, ExitCode::MultipleDevices);
+  EXPECT_EQ(result.error().code, ErrorCode::MultipleDevices);
   EXPECT_NE(result.error().message.find("--serial"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("A"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("B"), std::string::npos);
+  EXPECT_TRUE(error_context_contains(result.error(), "A"));
+  EXPECT_TRUE(error_context_contains(result.error(), "B"));
 }
 
 TEST(DeviceSelection, ExplicitSerialSelectsMatchingDevice) {
@@ -130,10 +138,10 @@ TEST(DeviceSelection, MissingSerialIsDeviceNotFoundWithAvailableList) {
   const auto groups = make_groups();
   const auto result = select_device(groups, std::string("MISSING"));
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, ExitCode::DeviceNotFound);
+  EXPECT_EQ(result.error().code, ErrorCode::DeviceNotFound);
   EXPECT_NE(result.error().message.find("MISSING"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("A"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("B"), std::string::npos);
+  EXPECT_TRUE(error_context_contains(result.error(), "A"));
+  EXPECT_TRUE(error_context_contains(result.error(), "B"));
 }
 
 TEST(DeviceSelection, FindDeviceReturnsNullWhenAbsent) {
@@ -141,4 +149,115 @@ TEST(DeviceSelection, FindDeviceReturnsNullWhenAbsent) {
   ASSERT_NE(find_device(groups, "A"), nullptr);
   EXPECT_EQ(find_device(groups, "A")->serial, "A");
   EXPECT_EQ(find_device(groups, "MISSING"), nullptr);
+}
+
+TEST(DeviceSerial, ValidatesVisibleAsciiWithoutWhitespace) {
+  EXPECT_TRUE(is_valid_serial("SERIAL123"));
+  EXPECT_TRUE(is_valid_serial("192.168.1.5:5555"));
+  EXPECT_FALSE(is_valid_serial(""));
+  EXPECT_FALSE(is_valid_serial("A B"));
+  EXPECT_FALSE(is_valid_serial("A\tB"));
+  EXPECT_FALSE(is_valid_serial("A\x7f"));
+  EXPECT_FALSE(is_valid_serial("A\xC3\xA9"));
+}
+
+TEST(DeviceStateMachine, TracksAuthorizationCycle) {
+  DeviceStateMachine machine;
+  const auto t0 = std::chrono::steady_clock::time_point{std::chrono::milliseconds{1000}};
+  const auto t1 = t0 + std::chrono::milliseconds{100};
+
+  auto changes = machine.observe(
+      group_devices({make_device("A", DeviceTransport::Adb, DeviceState::AdbDevice)}).devices,
+      t0);
+  ASSERT_EQ(changes.size(), 1u);
+  EXPECT_EQ(changes[0].serial, "A");
+  EXPECT_FALSE(changes[0].previous.has_value());
+  ASSERT_TRUE(changes[0].current.has_value());
+  EXPECT_EQ(*changes[0].current, DeviceState::AdbDevice);
+  EXPECT_EQ(changes[0].observed_at, t0);
+  EXPECT_EQ(machine.state_of("A"), DeviceState::AdbDevice);
+
+  changes = machine.observe(
+      group_devices({make_device("A", DeviceTransport::Adb, DeviceState::Unauthorized)}).devices,
+      t1);
+  ASSERT_EQ(changes.size(), 1u);
+  ASSERT_TRUE(changes[0].previous.has_value());
+  EXPECT_EQ(*changes[0].previous, DeviceState::AdbDevice);
+  ASSERT_TRUE(changes[0].current.has_value());
+  EXPECT_EQ(*changes[0].current, DeviceState::Unauthorized);
+  EXPECT_EQ(machine.state_of("A"), DeviceState::Unauthorized);
+  EXPECT_EQ(machine.observed_at("A"), t1);
+
+  changes = machine.observe(
+      group_devices({make_device("A", DeviceTransport::Adb, DeviceState::AdbDevice)}).devices,
+      t1 + std::chrono::milliseconds{100});
+  ASSERT_EQ(changes.size(), 1u);
+  EXPECT_EQ(changes[0].previous, DeviceState::Unauthorized);
+  EXPECT_EQ(changes[0].current, DeviceState::AdbDevice);
+}
+
+TEST(DeviceStateMachine, TracksTypicalFastbootTransitions) {
+  DeviceStateMachine machine;
+  const auto t0 = std::chrono::steady_clock::time_point{std::chrono::milliseconds{2000}};
+
+  machine.observe(
+      group_devices({make_device("A", DeviceTransport::Adb, DeviceState::AdbDevice)}).devices,
+      t0);
+  auto changes = machine.observe(
+      group_devices({make_device("A", DeviceTransport::Fastboot, DeviceState::Fastboot)}).devices,
+      t0 + std::chrono::milliseconds{100});
+  ASSERT_EQ(changes.size(), 1u);
+  EXPECT_EQ(changes[0].previous, DeviceState::AdbDevice);
+  EXPECT_EQ(changes[0].current, DeviceState::Fastboot);
+
+  changes = machine.observe(
+      group_devices({make_device("A", DeviceTransport::Fastboot, DeviceState::Fastbootd)}).devices,
+      t0 + std::chrono::milliseconds{200});
+  ASSERT_EQ(changes.size(), 1u);
+  EXPECT_EQ(changes[0].previous, DeviceState::Fastboot);
+  EXPECT_EQ(changes[0].current, DeviceState::Fastbootd);
+
+  changes = machine.observe(
+      group_devices({make_device("A", DeviceTransport::Adb, DeviceState::AdbDevice)}).devices,
+      t0 + std::chrono::milliseconds{300});
+  ASSERT_EQ(changes.size(), 1u);
+  EXPECT_EQ(changes[0].previous, DeviceState::Fastbootd);
+  EXPECT_EQ(changes[0].current, DeviceState::AdbDevice);
+}
+
+TEST(DeviceStateMachine, ReportsDisappearanceAndKeepsLastKnownState) {
+  DeviceStateMachine machine;
+  const auto t0 = std::chrono::steady_clock::time_point{std::chrono::milliseconds{3000}};
+  machine.observe(
+      group_devices({make_device("A", DeviceTransport::Adb, DeviceState::AdbDevice)}).devices,
+      t0);
+
+  const auto t1 = t0 + std::chrono::milliseconds{100};
+  auto changes = machine.observe({}, t1);
+  ASSERT_EQ(changes.size(), 1u);
+  EXPECT_EQ(changes[0].previous, DeviceState::AdbDevice);
+  EXPECT_FALSE(changes[0].current.has_value());
+  EXPECT_FALSE(machine.state_of("A").has_value());
+  EXPECT_EQ(machine.last_known_state_of("A"), DeviceState::AdbDevice);
+  EXPECT_EQ(machine.observed_at("A"), t1);
+
+  changes = machine.observe(
+      group_devices({make_device("A", DeviceTransport::Adb, DeviceState::AdbDevice)}).devices,
+      t1 + std::chrono::milliseconds{100});
+  ASSERT_EQ(changes.size(), 1u);
+  EXPECT_FALSE(changes[0].previous.has_value());
+  EXPECT_EQ(changes[0].current, DeviceState::AdbDevice);
+}
+
+TEST(DeviceStateMachine, SameStateUpdatesTimeWithoutChange) {
+  DeviceStateMachine machine;
+  const auto t0 = std::chrono::steady_clock::time_point{std::chrono::milliseconds{4000}};
+  const auto groups =
+      group_devices({make_device("A", DeviceTransport::Adb, DeviceState::AdbDevice)}).devices;
+  machine.observe(groups, t0);
+  const auto t1 = t0 + std::chrono::milliseconds{100};
+  EXPECT_TRUE(machine.observe(groups, t1).empty());
+  EXPECT_EQ(machine.observed_at("A"), t1);
+  EXPECT_FALSE(machine.state_of("MISSING").has_value());
+  EXPECT_FALSE(machine.last_known_state_of("MISSING").has_value());
 }

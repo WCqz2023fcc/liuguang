@@ -12,20 +12,21 @@ namespace {
 
 std::optional<core::Error> validate_token(std::string_view value, std::string_view name) {
   if (value.empty()) {
-    return core::Error{core::ExitCode::Usage, std::string(name) + " must not be empty", ""};
+    return core::Error{core::ErrorCode::Usage, std::string(name) + " must not be empty",
+                       "check the argument value"};
   }
   if (value.front() == '-') {
-    return core::Error{core::ExitCode::Usage,
+    return core::Error{core::ErrorCode::Usage,
                        std::string(name) + " must not start with '-': '" + std::string(value) +
                            "'",
-                       ""};
+                       "check the argument value"};
   }
   for (char c : value) {
     if (core::is_ascii_space(c)) {
-      return core::Error{core::ExitCode::Usage,
+      return core::Error{core::ErrorCode::Usage,
                          std::string(name) + " must not contain whitespace: '" +
                              std::string(value) + "'",
-                         ""};
+                         "check the argument value"};
     }
   }
   return std::nullopt;
@@ -153,7 +154,12 @@ core::Result<Command> FastbootCommandBuilder::flash(std::string_view partition,
   if (ec || !std::filesystem::exists(status) || !std::filesystem::is_regular_file(status)) {
     std::string message =
         "image file '" + image.string() + "' does not exist or is not a regular file";
-    return core::Error{core::ExitCode::IoError, std::move(message), ec ? ec.message() : ""};
+    std::vector<std::string> context;
+    if (ec) {
+      context.emplace_back("filesystem: " + ec.message());
+    }
+    return core::Error{core::ErrorCode::IoError, std::move(message),
+                       "check that the image path exists and is readable", std::move(context)};
   }
 
   Command command;

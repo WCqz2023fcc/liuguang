@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cctype>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -87,7 +88,7 @@ inline std::vector<std::string> split_whitespace(std::string_view text) {
 }
 
 // Return the last max_lines lines of text, capped at max_chars characters.
-// Used to keep raw tool output in error details bounded.
+// Used to keep raw tool output in error context bounded.
 inline std::string tail_output(std::string_view text, std::size_t max_lines = 8,
                                std::size_t max_chars = 2000) {
   while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
@@ -107,8 +108,60 @@ inline std::string tail_output(std::string_view text, std::size_t max_lines = 8,
     out += lines[i];
   }
   if (out.size() > max_chars) {
-    out.erase(0, out.size() - max_chars);
+    std::size_t start = out.size() - max_chars;
+    // Do not start in the middle of a UTF-8 sequence.
+    while (start < out.size() && (static_cast<unsigned char>(out[start]) & 0xC0) == 0x80) {
+      ++start;
+    }
+    out.erase(0, start);
     out.insert(0, "...");
+  }
+  return out;
+}
+
+inline bool is_safe_shell_char(char c) {
+  const auto byte = static_cast<unsigned char>(c);
+  return std::isalnum(byte) != 0 || c == '_' || c == '-' || c == '.' || c == '/' || c == ':' ||
+         c == '@' || c == '%' || c == '+' || c == '=' || c == ',';
+}
+
+inline std::string shell_quote(std::string_view arg) {
+  if (arg.empty()) {
+    return "''";
+  }
+  bool safe = true;
+  for (char c : arg) {
+    if (!is_safe_shell_char(c)) {
+      safe = false;
+      break;
+    }
+  }
+  if (safe) {
+    return std::string(arg);
+  }
+
+  std::string out;
+  out.push_back('\'');
+  for (char c : arg) {
+    if (c == '\'') {
+      out += "'\\''";
+    } else {
+      out.push_back(c);
+    }
+  }
+  out.push_back('\'');
+  return out;
+}
+
+// Shell-quote argv for display (dry-run and error context). This is display
+// only, so it uses POSIX quoting regardless of the host platform.
+inline std::string format_argv(const std::vector<std::string>& argv) {
+  std::string out;
+  for (std::size_t i = 0; i < argv.size(); ++i) {
+    if (i != 0) {
+      out.push_back(' ');
+    }
+    out += shell_quote(argv[i]);
   }
   return out;
 }

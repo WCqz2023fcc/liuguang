@@ -11,7 +11,7 @@
 #include "domain/command.h"
 
 using namespace ft::domain;
-using ft::core::ExitCode;
+using ft::core::ErrorCode;
 
 namespace {
 
@@ -120,11 +120,11 @@ TEST(FastbootCommandBuilder, RejectsEmptyOrWhitespaceGetvarVariable) {
 
   auto empty = builder.getvar("");
   ASSERT_FALSE(empty.ok());
-  EXPECT_EQ(empty.error().code, ExitCode::Usage);
+  EXPECT_EQ(empty.error().code, ErrorCode::Usage);
 
   auto spaced = builder.getvar("current slot");
   ASSERT_FALSE(spaced.ok());
-  EXPECT_EQ(spaced.error().code, ExitCode::Usage);
+  EXPECT_EQ(spaced.error().code, ErrorCode::Usage);
   EXPECT_NE(spaced.error().message.find("whitespace"), std::string::npos);
 }
 
@@ -134,16 +134,16 @@ TEST(FastbootCommandBuilder, RejectsLeadingDashInGetvarAndPartitionNames) {
 
   auto getvar = builder.getvar("--help");
   ASSERT_FALSE(getvar.ok());
-  EXPECT_EQ(getvar.error().code, ExitCode::Usage);
+  EXPECT_EQ(getvar.error().code, ErrorCode::Usage);
   EXPECT_NE(getvar.error().message.find("must not start with '-'"), std::string::npos);
 
   auto flash = builder.flash("--foo", image.path());
   ASSERT_FALSE(flash.ok());
-  EXPECT_EQ(flash.error().code, ExitCode::Usage);
+  EXPECT_EQ(flash.error().code, ErrorCode::Usage);
 
   auto erase = builder.erase("--foo");
   ASSERT_FALSE(erase.ok());
-  EXPECT_EQ(erase.error().code, ExitCode::Usage);
+  EXPECT_EQ(erase.error().code, ErrorCode::Usage);
 }
 
 TEST(FastbootCommandBuilder, FlashValidatesImageAndCarriesRiskNote) {
@@ -173,7 +173,7 @@ TEST(FastbootCommandBuilder, FlashRejectsMissingImage) {
   FastbootCommandBuilder builder;
   auto result = builder.flash("boot_a", missing);
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, ExitCode::IoError);
+  EXPECT_EQ(result.error().code, ErrorCode::IoError);
   EXPECT_NE(result.error().message.find(missing.string()), std::string::npos);
 }
 
@@ -181,7 +181,7 @@ TEST(FastbootCommandBuilder, FlashRejectsDirectory) {
   FastbootCommandBuilder builder;
   auto result = builder.flash("boot_a", std::filesystem::temp_directory_path());
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, ExitCode::IoError);
+  EXPECT_EQ(result.error().code, ErrorCode::IoError);
 }
 
 TEST(FastbootCommandBuilder, RejectsEmptyPartitionForFlashAndErase) {
@@ -190,11 +190,11 @@ TEST(FastbootCommandBuilder, RejectsEmptyPartitionForFlashAndErase) {
 
   auto flash = builder.flash("", image.path());
   ASSERT_FALSE(flash.ok());
-  EXPECT_EQ(flash.error().code, ExitCode::Usage);
+  EXPECT_EQ(flash.error().code, ErrorCode::Usage);
 
   auto erase = builder.erase("");
   ASSERT_FALSE(erase.ok());
-  EXPECT_EQ(erase.error().code, ExitCode::Usage);
+  EXPECT_EQ(erase.error().code, ErrorCode::Usage);
 }
 
 TEST(FastbootCommandBuilder, EraseCarriesRiskNote) {

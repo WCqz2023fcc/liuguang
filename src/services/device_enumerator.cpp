@@ -4,76 +4,14 @@
 #include <future>
 #include <set>
 #include <string>
-#include <string_view>
 #include <utility>
 
 #include "core/error.h"
-#include "core/text.h"
 #include "domain/output_parser.h"
+#include "services/tool_runner.h"
 
 namespace ft::services {
 namespace {
-
-void append_output_tail(std::string& detail, std::string_view label, std::string_view text) {
-  if (text.empty()) {
-    return;
-  }
-  const std::string tail = core::tail_output(text);
-  if (tail.empty()) {
-    return;
-  }
-  if (!detail.empty()) {
-    detail.push_back('\n');
-  }
-  detail += label;
-  detail += ":\n";
-  detail += tail;
-}
-
-std::string error_detail(const platform::ProcessResult& result) {
-  std::string detail = result.detail;
-  append_output_tail(detail, "stdout", result.stdout_text);
-  append_output_tail(detail, "stderr", result.stderr_text);
-  return detail;
-}
-
-core::Result<platform::ProcessResult> run_tool(const platform::Runner& runner,
-                                               const std::vector<std::string>& argv,
-                                               const platform::ProcessOptions& options,
-                                               const std::string& tool,
-                                               const std::string& path_option) {
-  platform::ProcessResult result = runner(argv, options);
-  if (result.error != platform::ProcessError::None) {
-    const std::string detail = error_detail(result);
-    switch (result.error) {
-      case platform::ProcessError::None:
-        break;
-      case platform::ProcessError::EmptyArgv:
-        return core::Error{core::ExitCode::Internal, tool + ": command line is empty", detail};
-      case platform::ProcessError::ToolNotFound:
-        return core::Error{core::ExitCode::ToolNotFound,
-                           tool + " is not available; install platform-tools or pass " +
-                               path_option,
-                           detail};
-      case platform::ProcessError::SpawnFailed:
-        return core::Error{core::ExitCode::General, "failed to start " + tool, detail};
-      case platform::ProcessError::Timeout:
-        return core::Error{core::ExitCode::Timeout, tool + " timed out", detail};
-      case platform::ProcessError::Cancelled:
-        return core::Error{core::ExitCode::Cancelled, tool + " was cancelled", detail};
-      case platform::ProcessError::IoError:
-      case platform::ProcessError::WaitFailed:
-        return core::Error{core::ExitCode::IoError, tool + " process I/O failed", detail};
-    }
-  }
-
-  if (result.exit_code != 0) {
-    return core::Error{core::ExitCode::General,
-                       tool + " exited with status " + std::to_string(result.exit_code),
-                       error_detail(result)};
-  }
-  return result;
-}
 
 core::Result<DeviceEnumeration> observe_adb(const platform::Runner& runner,
                                             const domain::ToolPaths& tools,
@@ -91,7 +29,9 @@ core::Result<DeviceEnumeration> observe_adb(const platform::Runner& runner,
   }
   auto parsed = domain::parse_adb_devices(run.value().stdout_text);
   if (!parsed.ok()) {
-    return parsed.error();
+    auto error = parsed.error();
+    replace_with_process_context(error, command.argv, run.value(), options.merge_stderr);
+    return error;
   }
   output.devices = std::move(parsed.value().devices);
   output.warnings.insert(output.warnings.end(), parsed.value().warnings.begin(),
@@ -116,7 +56,9 @@ core::Result<DeviceEnumeration> observe_fastboot(const platform::Runner& runner,
   }
   auto parsed = domain::parse_fastboot_devices(run.value().stdout_text);
   if (!parsed.ok()) {
-    return parsed.error();
+    auto error = parsed.error();
+    replace_with_process_context(error, command.argv, run.value(), options.merge_stderr);
+    return error;
   }
   output.devices = std::move(parsed.value().devices);
   output.warnings.insert(output.warnings.end(), parsed.value().warnings.begin(),
@@ -140,9 +82,9 @@ core::Result<DeviceEnumeration> observe_both(const platform::Runner& runner,
   auto fastboot_result = fastboot_future.get();
 
   const bool adb_cancelled =
-      !adb_result.ok() && adb_result.error().code == core::ExitCode::Cancelled;
+      !adb_result.ok() && adb_result.error().code == core::ErrorCode::Cancelled;
   const bool fastboot_cancelled =
-      !fastboot_result.ok() && fastboot_result.error().code == core::ExitCode::Cancelled;
+      !fastboot_result.ok() && fastboot_result.error().code == core::ErrorCode::Cancelled;
   if (adb_cancelled) {
     return adb_result.error();
   }
@@ -183,7 +125,9 @@ core::Result<DeviceEnumeration> DeviceEnumerator::enumerate(
   try {
     return observe_both(runner_, tools, options);
   } catch (const std::exception& error) {
-    return core::Error{core::ExitCode::Internal, "device observation failed", error.what()};
+    return core::Error{core::ErrorCode::Internal, "device observation failed",
+                       "this is an internal error; report it with the command you ran",
+                       {std::string("exception: ") + error.what()}};
   }
 }
 

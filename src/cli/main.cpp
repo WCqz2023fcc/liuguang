@@ -3,13 +3,44 @@
 #include <chrono>
 #include <exception>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include "cli/devices_command.h"
+#include "cli/getvar_command.h"
 #include "cli/output.h"
 #include "cli/wait_command.h"
-#include "core/version.h"
+#include "core/error.h"
+#include "domain/device.h"
+
+namespace {
+
+bool json_requested(int argc, char** argv) {
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view arg = argv[i];
+    if (arg == "--json") {
+      return true;
+    }
+    if (arg.rfind("--json=", 0) == 0) {
+      const std::string_view value = arg.substr(7);
+      if (value != "false" && value != "0") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+int usage_error(bool json, std::string message, std::string hint) {
+  const ft::core::Error error{ft::core::ErrorCode::Usage, std::move(message), std::move(hint)};
+  ft::cli::print_error(error, json);
+  return ft::core::exit_code_value(error.code);
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
   CLI::App app{"ft - Android flashing tool"};
@@ -26,7 +57,7 @@ int main(int argc, char** argv) {
   app.add_option("--fastboot-path", fastboot_path,
                  "Path to the fastboot executable [default: fastboot]");
   CLI::Option* serial_option =
-      app.add_option("--serial", serial,
+      app.add_option("-s,--serial", serial,
                      "Target device serial; required when more than one device is detected");
   app.add_flag("--json", json, "Write machine-readable JSON to stdout");
   app.add_flag("--dry-run", dry_run, "Print the commands that would run without executing them");
@@ -44,45 +75,84 @@ int main(int argc, char** argv) {
   version_cmd->footer(kGlobalFooter);
 
   std::string wait_target;
+  std::string wait_state_option;
   long long wait_timeout_ms = 60000;
+  long long wait_timeout_with_unit_ms = 0;
   long long wait_poll_interval_ms = 500;
   auto* wait_cmd = app.add_subcommand("wait", "Wait for a device to reach a state");
   wait_cmd->fallthrough(true);
   wait_cmd->footer(kGlobalFooter);
   wait_cmd->add_option(
-      "state", wait_target,
+      "target", wait_target,
       "Target state: device, fastboot (alias bootloader), recovery, sideload, offline, "
-      "unauthorized, authorizing, host")->required();
-  wait_cmd->add_option(
+      "unauthorized, authorizing, host");
+  wait_cmd->add_option("--state", wait_state_option,
+                       "Target state (alternative to the positional argument)");
+  auto* wait_timeout_ms_option = wait_cmd->add_option(
       "--timeout-ms", wait_timeout_ms,
       "Wait-loop timeout in milliseconds after device selection; 0 waits forever [default: 60000]");
+  std::map<std::string, long long> timeout_units{
+      {"ms", 1}, {"s", 1000}, {"m", 60000}, {"h", 3600000}};
+  auto* wait_timeout_option =
+      wait_cmd
+          ->add_option("--timeout", wait_timeout_with_unit_ms,
+                       "Wait-loop timeout with unit, e.g. 60s or 500ms (alternative to --timeout-ms)")
+          ->transform(CLI::AsNumberWithUnit(
+              std::move(timeout_units),
+              CLI::AsNumberWithUnit::CASE_INSENSITIVE | CLI::AsNumberWithUnit::UNIT_REQUIRED))
+          ->type_name("DURATION");
   wait_cmd->add_option("--poll-interval-ms", wait_poll_interval_ms,
                        "Poll interval in milliseconds, at least 100 [default: 500]");
+
+  std::string getvar_variable;
+  auto* getvar_cmd = app.add_subcommand("getvar", "Read a variable from a fastboot device");
+  getvar_cmd->fallthrough(true);
+  getvar_cmd->footer(kGlobalFooter);
+  getvar_cmd->add_option("variable", getvar_variable, "Variable name, or 'all'")->required();
 
   if (argc == 1) {
     std::cout << app.help();
     return 2;
   }
 
+  const bool early_json = json_requested(argc, argv);
+
   try {
     app.parse(argc, argv);
+  } catch (const CLI::Success& e) {
+    const int rc = app.exit(e);
+    return rc == 0 ? 0 : 2;
   } catch (const CLI::ParseError& e) {
+    if (early_json) {
+      ft::cli::print_error(
+          ft::core::Error{ft::core::ErrorCode::Usage, std::string("invalid command line: ") + e.what(),
+                          "run 'ft --help' for usage", {"cli: " + e.get_name()}},
+          true);
+      return ft::core::exit_code_value(ft::core::ErrorCode::Usage);
+    }
     const int rc = app.exit(e);
     return rc == 0 ? 0 : 2;
   } catch (const std::exception& error) {
-    ft::cli::print_error(ft::core::Error{ft::core::ExitCode::Internal,
-                                         "unexpected internal error", error.what()});
-    return ft::core::exit_code_value(ft::core::ExitCode::Internal);
+    ft::cli::print_error(
+        ft::core::Error{ft::core::ErrorCode::Internal, "unexpected internal error",
+                        "this is an internal error; report it with the command you ran",
+                        {std::string("exception: ") + error.what()}},
+        early_json);
+    return ft::core::exit_code_value(ft::core::ErrorCode::Internal);
   }
 
   try {
     if (version_flag || version_cmd->parsed()) {
-      std::cout << "ft " << ft::core::version() << '\n';
+      ft::cli::print_version(json);
       return 0;
     }
 
     const std::optional<std::string> selected_serial =
         serial_option->count() > 0 ? std::optional<std::string>(serial) : std::nullopt;
+    if (selected_serial && !ft::domain::is_valid_serial(*selected_serial)) {
+      return usage_error(json, "invalid --serial '" + *selected_serial + "'",
+                         "use visible ASCII without whitespace");
+    }
 
     if (devices_cmd->parsed()) {
       ft::cli::DevicesOptions options;
@@ -95,23 +165,59 @@ int main(int argc, char** argv) {
     }
 
     if (wait_cmd->parsed()) {
+      std::string target = wait_target;
+      if (!wait_state_option.empty()) {
+        if (!target.empty() && target != wait_state_option) {
+          return usage_error(
+              json, "conflicting wait target states",
+              "provide the state positionally or with --state, not two different values");
+        }
+        target = wait_state_option;
+      }
+      if (target.empty()) {
+        return usage_error(json, "missing wait target state",
+                           "provide a state, for example 'ft wait fastboot'");
+      }
+      if (wait_timeout_ms_option->count() > 0 && wait_timeout_option->count() > 0) {
+        return usage_error(json, "conflicting timeout options",
+                           "use either --timeout-ms or --timeout, not both");
+      }
+      const long long timeout_ms =
+          wait_timeout_option->count() > 0 ? wait_timeout_with_unit_ms : wait_timeout_ms;
+
       ft::cli::WaitCommandOptions options;
       options.tools.adb = adb_path;
       options.tools.fastboot = fastboot_path;
       options.serial = selected_serial;
-      options.target = wait_target;
-      options.timeout = std::chrono::milliseconds{wait_timeout_ms};
+      options.target = target;
+      options.timeout = std::chrono::milliseconds{timeout_ms};
       options.poll_interval = std::chrono::milliseconds{wait_poll_interval_ms};
       options.json = json;
       options.dry_run = dry_run;
       return ft::cli::run_wait(options);
     }
 
+    if (getvar_cmd->parsed()) {
+      ft::cli::GetvarOptions options;
+      options.tools.adb = adb_path;
+      options.tools.fastboot = fastboot_path;
+      options.serial = selected_serial;
+      options.variable = getvar_variable;
+      options.json = json;
+      options.dry_run = dry_run;
+      return ft::cli::run_getvar(options);
+    }
+
+    if (json) {
+      return usage_error(json, "no subcommand specified", "run 'ft --help' for usage");
+    }
     std::cout << app.help();
     return 2;
   } catch (const std::exception& error) {
-    ft::cli::print_error(ft::core::Error{ft::core::ExitCode::Internal,
-                                         "unexpected internal error", error.what()});
-    return ft::core::exit_code_value(ft::core::ExitCode::Internal);
+    const ft::core::Error internal{ft::core::ErrorCode::Internal, "unexpected internal error",
+                                   "this is an internal error; report it with the command you ran",
+                                   {std::string("exception: ") + error.what()}};
+    ft::cli::print_error(internal, json);
+    return ft::core::exit_code_value(internal.code);
   }
 }

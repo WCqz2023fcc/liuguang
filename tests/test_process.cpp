@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -278,6 +279,45 @@ TEST(Process, StringAcrossChunksSplitsCrLfCorrectly) {
   EXPECT_EQ(lines[0], "a<LF>");
   EXPECT_EQ(lines[1], "b<CR>");
   EXPECT_EQ(lines[2], "c<LF>");
+}
+
+TEST(Process, StreamingCallbackExceptionKillsAndReapsChild) {
+  const std::filesystem::path pid_file =
+      std::filesystem::temp_directory_path() /
+      ("ft_test_stream_" + std::to_string(::getpid()) + ".pid");
+  std::error_code ec;
+  std::filesystem::remove(pid_file, ec);
+
+  const std::string script =
+      "echo $$ > '" + pid_file.string() + "'; printf 'boom\\n'; sleep 30";
+  EXPECT_THROW(
+      run_streaming(
+          {"/bin/sh", "-c", script}, kDefaultOpts,
+          [](const LineEvent&) { throw std::runtime_error("callback exploded"); }, nullptr),
+      std::runtime_error);
+
+  pid_t child = -1;
+  for (int i = 0; i < 100; ++i) {
+    std::ifstream in(pid_file);
+    if (in >> child) break;
+    std::this_thread::sleep_for(10ms);
+  }
+  ASSERT_GT(child, 0);
+
+  bool alive = true;
+  for (int i = 0; i < 100; ++i) {
+    if (::kill(child, 0) != 0) {
+      alive = false;
+      break;
+    }
+    std::this_thread::sleep_for(10ms);
+  }
+  if (alive) {
+    ::kill(-child, SIGKILL);
+    ::kill(child, SIGKILL);
+  }
+  EXPECT_FALSE(alive);
+  std::filesystem::remove(pid_file, ec);
 }
 
 TEST(Process, SanitizesProcessOutput) {

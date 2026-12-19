@@ -5,16 +5,22 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "core/result.h"
 #include "domain/command.h"
 #include "domain/device.h"
 #include "domain/device_state.h"
+#include "domain/output_parser.h"
 #include "platform/process.h"
 #include "services/device_enumerator.h"
 
 namespace ft::services {
+
+// 0 means no deadline. The upper bound prevents time_point overflow.
+inline constexpr std::chrono::milliseconds kMaxWaitTimeout{30LL * 24 * 60 * 60 * 1000};
+inline constexpr std::chrono::milliseconds kMinPollInterval{100};
 
 struct DeviceList {
   std::vector<domain::DeviceGroup> devices;
@@ -26,7 +32,7 @@ struct WaitOptions {
   platform::ProcessOptions process;
   // 0 means no overall deadline. Positive values are an overall deadline.
   std::chrono::milliseconds timeout{60000};
-  // Must be at least 100 ms.
+  // Must be at least 100 ms and at most kMaxWaitTimeout.
   std::chrono::milliseconds poll_interval{500};
 };
 
@@ -38,6 +44,13 @@ struct WaitResult {
   std::optional<domain::DeviceGroup> target_device;
   std::vector<std::string> warnings;
   std::size_t polls = 0;
+};
+
+struct GetvarResult {
+  std::string serial;
+  std::string variable;
+  std::vector<domain::GetvarEntry> entries;
+  std::vector<std::string> warnings;
 };
 
 class DeviceService {
@@ -67,11 +80,17 @@ class DeviceService {
                                                    domain::DeviceState target,
                                                    const WaitOptions& options) const;
 
-  // Waits until fastboot reports the serial and adb no longer does. This
-  // function only observes; the caller is responsible for triggering the
-  // reboot into fastboot.
+  // Selects a fastboot device, sends `adb reboot bootloader` when needed, then
+  // waits until adb no longer reports the serial and fastboot reports it.
   [[nodiscard]] core::Result<WaitResult> enter_fastboot(const std::string& serial,
                                                         const WaitOptions& options) const;
+
+  // Selects a fastboot device and reads one getvar value (or "all"). Fastboot
+  // stdout and stderr are merged in the pipe layer before parsing.
+  [[nodiscard]] core::Result<GetvarResult> getvar(const std::optional<std::string>& serial,
+                                                   std::string_view variable,
+                                                   const domain::ToolPaths& tools,
+                                                   const platform::ProcessOptions& process) const;
 
  private:
   using DevicePredicate = std::function<bool(const domain::DeviceGroup*)>;
@@ -81,6 +100,7 @@ class DeviceService {
                                                     const DevicePredicate& predicate,
                                                     const WaitOptions& options) const;
 
+  platform::Runner runner_;
   DeviceEnumerator enumerator_;
   NowFn now_;
   SleepFn sleep_;

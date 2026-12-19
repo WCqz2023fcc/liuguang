@@ -38,6 +38,19 @@ std::string_view to_string(DeviceTransport transport) {
   return "unknown";
 }
 
+bool is_valid_serial(std::string_view serial) {
+  if (serial.empty()) {
+    return false;
+  }
+  for (char c : serial) {
+    const auto byte = static_cast<unsigned char>(c);
+    if (byte < 0x21 || byte > 0x7E) {
+      return false;
+    }
+  }
+  return true;
+}
+
 DeviceState device_state_from_token(std::string_view token) {
   if (token == "device") {
     return DeviceState::AdbDevice;

@@ -25,7 +25,7 @@ class DeviceEnumerator {
   // Runs adb and fastboot concurrently. A tool failure or parse failure is
   // returned as an error; a cancellation from either transport takes
   // precedence, otherwise adb's error wins if both fail. Runner exceptions are
-  // mapped to ExitCode::Internal. A device list is never fabricated.
+  // mapped to ErrorCode::Internal. A device list is never fabricated.
   [[nodiscard]] core::Result<DeviceEnumeration> enumerate(
       const domain::ToolPaths& tools, const platform::ProcessOptions& options) const;
 

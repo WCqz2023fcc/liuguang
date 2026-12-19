@@ -10,6 +10,8 @@ FetchContent_MakeAvailable(googletest)
 add_executable(ft_tests
   test_version.cpp
   test_process.cpp
+  test_error.cpp
+  test_text.cpp
   test_output_parser.cpp
   test_command_builder.cpp
   test_device_state.cpp

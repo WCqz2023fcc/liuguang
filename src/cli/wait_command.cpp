@@ -26,7 +26,7 @@ std::optional<domain::DeviceState> parse_wait_target(std::string_view name) {
   return state;
 }
 
-std::string last_observation_detail(const services::WaitResult& result) {
+std::string last_observation_context(const services::WaitResult& result) {
   if (!result.target_device) {
     return "device was not present in the last observation";
   }
@@ -44,32 +44,52 @@ std::string last_observation_detail(const services::WaitResult& result) {
 
 int run_wait(const WaitCommandOptions& options) {
   if (options.serial.has_value() && options.serial->empty()) {
-    print_error(core::Error{core::ExitCode::Usage, "--serial must not be empty", ""});
-    return core::exit_code_value(core::ExitCode::Usage);
+    print_error(core::Error{core::ErrorCode::Usage, "--serial must not be empty",
+                            "provide a valid device serial"},
+                options.json);
+    return core::exit_code_value(core::ErrorCode::Usage);
   }
   if (options.timeout < std::chrono::milliseconds::zero()) {
-    print_error(core::Error{core::ExitCode::Usage, "timeout must not be negative", ""});
-    return core::exit_code_value(core::ExitCode::Usage);
+    print_error(core::Error{core::ErrorCode::Usage, "timeout must not be negative",
+                            "use 0 for no timeout or a positive number of milliseconds"},
+                options.json);
+    return core::exit_code_value(core::ErrorCode::Usage);
   }
-  if (options.poll_interval < std::chrono::milliseconds{100}) {
-    print_error(core::Error{core::ExitCode::Usage,
-                            "poll interval must be at least 100 ms", ""});
-    return core::exit_code_value(core::ExitCode::Usage);
+  if (options.timeout > services::kMaxWaitTimeout) {
+    print_error(core::Error{core::ErrorCode::Usage, "timeout is too large",
+                            "use 0 for no timeout or at most 30 days"},
+                options.json);
+    return core::exit_code_value(core::ErrorCode::Usage);
+  }
+  if (options.poll_interval < services::kMinPollInterval) {
+    print_error(core::Error{core::ErrorCode::Usage,
+                            "poll interval must be at least 100 ms",
+                            "increase --poll-interval-ms"},
+                options.json);
+    return core::exit_code_value(core::ErrorCode::Usage);
+  }
+  if (options.poll_interval > services::kMaxWaitTimeout) {
+    print_error(core::Error{core::ErrorCode::Usage, "poll interval is too large",
+                            "use at most 30 days"},
+                options.json);
+    return core::exit_code_value(core::ErrorCode::Usage);
   }
 
   const auto target = parse_wait_target(options.target);
   if (!target) {
-    print_error(core::Error{core::ExitCode::Usage,
+    print_error(core::Error{core::ErrorCode::Usage,
                             "invalid target state '" + options.target +
                                 "'; expected one of: " + std::string(kWaitTargets),
-                            ""});
-    return core::exit_code_value(core::ExitCode::Usage);
+                            "run 'ft wait --help' for supported states"},
+                options.json);
+    return core::exit_code_value(core::ErrorCode::Usage);
   }
   if (*target == domain::DeviceState::Fastbootd) {
-    print_error(core::Error{core::ExitCode::Usage,
+    print_error(core::Error{core::ErrorCode::Usage,
                             "target 'fastbootd' is not observable from adb/fastboot devices yet",
-                            "wait for 'fastboot' for now; fastbootd detection needs getvar"});
-    return core::exit_code_value(core::ExitCode::Usage);
+                            "use 'ft getvar is-userspace' to check fastbootd manually"},
+                options.json);
+    return core::exit_code_value(core::ErrorCode::Usage);
   }
 
   if (options.dry_run) {
@@ -85,7 +105,7 @@ int run_wait(const WaitCommandOptions& options) {
   services::DeviceService service;
   auto selected = service.select(options.serial, options.tools, process);
   if (!selected.ok()) {
-    print_error(selected.error());
+    print_error(selected.error(), options.json);
     return core::exit_code_value(selected.error().code);
   }
 
@@ -97,21 +117,30 @@ int run_wait(const WaitCommandOptions& options) {
 
   auto waited = service.wait_for(selected.value().serial, *target, wait_options);
   if (!waited.ok()) {
-    print_error(waited.error());
+    print_error(waited.error(), options.json);
     return core::exit_code_value(waited.error().code);
   }
 
   const services::WaitResult& result = waited.value();
-  print_wait_result(result, options.json);
   if (result.reached) {
+    print_wait_result(result, options.json);
     return 0;
   }
 
-  print_error(core::Error{core::ExitCode::Timeout,
-                          "timed out waiting for device '" + result.serial + "' to reach '" +
-                              std::string(domain::to_string(*target)) + "'",
-                          last_observation_detail(result)});
-  return core::exit_code_value(core::ExitCode::Timeout);
+  const core::Error timeout_error{core::ErrorCode::Timeout,
+                                  "timed out waiting for device '" + result.serial +
+                                      "' to reach '" +
+                                      std::string(domain::to_string(*target)) + "'",
+                                  "check that the device is connected and reaches the target "
+                                  "state, or increase --timeout-ms",
+                                  {last_observation_context(result)}};
+  if (options.json) {
+    print_wait_result(result, true, &timeout_error);
+  } else {
+    print_wait_result(result, false);
+    print_error(timeout_error, false);
+  }
+  return core::exit_code_value(timeout_error.code);
 }
 
 }  // namespace ft::cli

@@ -11,7 +11,14 @@ namespace ft::domain {
 namespace {
 
 core::Error parse_error(std::string message, std::string_view output) {
-  return core::Error{core::ExitCode::ParseError, std::move(message), core::tail_output(output)};
+  std::vector<std::string> context;
+  const std::string tail = core::tail_output(output);
+  if (!tail.empty()) {
+    context.emplace_back("output:\n" + tail);
+  }
+  return core::Error{core::ErrorCode::ParseError, std::move(message),
+                     "check the tool output; the tool format may be unexpected",
+                     std::move(context)};
 }
 
 bool starts_with(std::string_view text, std::string_view prefix) {
@@ -139,16 +146,23 @@ core::Result<DeviceParseResult> parse_fastboot_devices(std::string_view output) 
           "fastboot devices", line_number, "device has no permissions; check udev rules"));
       continue;
     }
-
-    const auto tokens = core::split_whitespace(trimmed);
-    if (tokens.size() < 2) {
+    if (!lines[i].empty() && core::is_ascii_space(lines[i].front())) {
       return parse_error(line_message("fastboot devices", line_number,
-                                      "missing state column or empty serial: '" +
-                                          abbreviate(trimmed) + "'"),
+                                      "empty serial: '" + abbreviate(trimmed) + "'"),
                          output);
     }
 
+    const auto tokens = core::split_whitespace(trimmed);
     Device device;
+    if (tokens.size() == 1) {
+      // Some fastboot versions print only the serial; the state is implied.
+      device.serial = tokens[0];
+      device.transport = DeviceTransport::Fastboot;
+      device.state = DeviceState::Fastboot;
+      result.devices.push_back(std::move(device));
+      continue;
+    }
+
     device.serial = tokens[0];
     device.transport = DeviceTransport::Fastboot;
     device.raw_state = tokens[1];

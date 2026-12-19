@@ -1,13 +1,14 @@
 #include "cli/output.h"
 
 #include <algorithm>
-#include <cctype>
 #include <iomanip>
 #include <iostream>
 #include <map>
 #include <string_view>
 #include <utility>
 
+#include "core/text.h"
+#include "core/version.h"
 #include "nlohmann/json.hpp"
 #include "platform/process.h"
 #include "services/device_service.h"
@@ -32,38 +33,19 @@ std::vector<std::string> clean_list(const std::vector<std::string>& values) {
   return cleaned;
 }
 
-bool is_safe_shell_char(char c) {
-  const auto byte = static_cast<unsigned char>(c);
-  return std::isalnum(byte) != 0 || c == '_' || c == '-' || c == '.' || c == '/' || c == ':' ||
-         c == '@' || c == '%' || c == '+' || c == '=' || c == ',';
-}
-
-std::string shell_quote(std::string_view arg) {
-  if (arg.empty()) {
-    return "''";
+nlohmann::json error_to_json(const core::Error& error) {
+  nlohmann::json item;
+  item["code"] = core::exit_code_value(error.code);
+  item["code_name"] = std::string(core::error_code_name(error.code));
+  item["message"] = clean(error.message);
+  item["hint"] = clean(error.hint);
+  item["context"] = clean_list(error.context);
+  if (error.exit_status.has_value()) {
+    item["exit_status"] = *error.exit_status;
+  } else {
+    item["exit_status"] = nullptr;
   }
-  bool safe = true;
-  for (char c : arg) {
-    if (!is_safe_shell_char(c)) {
-      safe = false;
-      break;
-    }
-  }
-  if (safe) {
-    return std::string(arg);
-  }
-
-  std::string out;
-  out.push_back('\'');
-  for (char c : arg) {
-    if (c == '\'') {
-      out += "'\\''";
-    } else {
-      out.push_back(c);
-    }
-  }
-  out.push_back('\'');
-  return out;
+  return item;
 }
 
 std::string join_properties(const std::map<std::string, std::string>& properties) {
@@ -87,26 +69,37 @@ void print_warnings(const std::vector<std::string>& warnings) {
 
 }  // namespace
 
-std::string format_argv(const std::vector<std::string>& argv) {
-  std::string out;
-  for (std::size_t i = 0; i < argv.size(); ++i) {
-    if (i != 0) {
-      out.push_back(' ');
-    }
-    out += shell_quote(clean(argv[i]));
+void print_error(const core::Error& error, bool json) {
+  if (json) {
+    nlohmann::json document;
+    document["error"] = error_to_json(error);
+    std::cout << dump_json(document) << '\n';
+    return;
   }
-  return out;
-}
 
-void print_error(const core::Error& error) {
   std::cerr << "ft: error: " << clean(error.message) << '\n';
-  if (!error.detail.empty()) {
-    const std::string detail = clean(error.detail);
-    std::cerr << detail;
-    if (detail.empty() || detail.back() != '\n') {
+  if (!error.hint.empty()) {
+    std::cerr << "ft: hint: " << clean(error.hint) << '\n';
+  }
+  for (const auto& entry : error.context) {
+    const std::string text = clean(entry);
+    if (!text.empty()) {
+      std::cerr << text;
+    }
+    if (text.empty() || text.back() != '\n') {
       std::cerr << '\n';
     }
   }
+}
+
+void print_version(bool json) {
+  if (json) {
+    nlohmann::json document;
+    document["version"] = std::string(core::version());
+    std::cout << dump_json(document) << '\n';
+    return;
+  }
+  std::cout << "ft " << core::version() << '\n';
 }
 
 void print_dry_run(const std::vector<domain::Command>& commands, bool json) {
@@ -125,7 +118,7 @@ void print_dry_run(const std::vector<domain::Command>& commands, bool json) {
     return;
   }
   for (const auto& command : commands) {
-    std::cout << format_argv(command.argv) << '\n';
+    std::cout << core::format_argv(command.argv) << '\n';
   }
 }
 
@@ -180,7 +173,8 @@ void print_devices(const std::vector<domain::Device>& devices,
   }
 }
 
-void print_wait_result(const services::WaitResult& result, bool json) {
+void print_wait_result(const services::WaitResult& result, bool json,
+                       const core::Error* error) {
   if (json) {
     nlohmann::json document;
     document["reached"] = result.reached;
@@ -193,6 +187,9 @@ void print_wait_result(const services::WaitResult& result, bool json) {
     }
     document["polls"] = result.polls;
     document["warnings"] = clean_list(result.warnings);
+    if (error != nullptr) {
+      document["error"] = error_to_json(*error);
+    }
     std::cout << dump_json(document) << '\n';
     return;
   }
@@ -203,6 +200,29 @@ void print_wait_result(const services::WaitResult& result, bool json) {
         result.target_device ? result.target_device->state : result.target;
     std::cout << "device '" << clean(result.serial) << "' is in state '"
               << domain::to_string(state) << "'\n";
+  }
+}
+
+void print_getvar_result(const services::GetvarResult& result, bool json) {
+  if (json) {
+    nlohmann::json document;
+    document["serial"] = clean(result.serial);
+    document["variable"] = clean(result.variable);
+    document["entries"] = nlohmann::json::array();
+    for (const auto& entry : result.entries) {
+      nlohmann::json item;
+      item["key"] = clean(entry.key);
+      item["value"] = clean(entry.value);
+      document["entries"].push_back(std::move(item));
+    }
+    document["warnings"] = clean_list(result.warnings);
+    std::cout << dump_json(document) << '\n';
+    return;
+  }
+
+  print_warnings(result.warnings);
+  for (const auto& entry : result.entries) {
+    std::cout << clean(entry.key) << ": " << clean(entry.value) << '\n';
   }
 }
 

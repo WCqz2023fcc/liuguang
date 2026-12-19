@@ -1,14 +1,17 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "core/error.h"
 #include "platform/process.h"
 #include "services/device_service.h"
+#include "test_util.h"
 
 using namespace ft;
 using namespace std::chrono_literals;
@@ -39,38 +42,74 @@ platform::ProcessResult cancelled_result() {
 
 class ScriptedRunner {
  public:
-  ScriptedRunner(std::vector<platform::ProcessResult> adb,
-                 std::vector<platform::ProcessResult> fastboot)
-      : adb_(std::move(adb)), fastboot_(std::move(fastboot)) {}
+  ScriptedRunner(std::vector<platform::ProcessResult> adb_devices,
+                 std::vector<platform::ProcessResult> fastboot_devices)
+      : adb_devices_(std::move(adb_devices)),
+        fastboot_devices_(std::move(fastboot_devices)) {}
+
+  void set_adb_reboot_results(std::vector<platform::ProcessResult> results) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    adb_reboot_ = std::move(results);
+  }
+
+  void set_fastboot_getvar_results(std::vector<platform::ProcessResult> results) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    fastboot_getvar_ = std::move(results);
+  }
 
   platform::Runner fn() {
     return [this](const std::vector<std::string>& argv,
                   const platform::ProcessOptions& options) {
       std::lock_guard<std::mutex> lock(mutex_);
-      const bool is_adb = argv.front() == "adb";
-      auto& results = is_adb ? adb_ : fastboot_;
-      auto& calls = is_adb ? adb_calls_ : fastboot_calls_;
-      auto& timeouts = is_adb ? adb_timeouts_ : fastboot_timeouts_;
-      timeouts.push_back(options.timeout);
-      const std::size_t index = calls++;
-      if (results.empty()) {
+      if (argv.empty()) {
         return ok_result();
       }
-      if (index >= results.size()) {
-        return results.back();
+      const auto has = [&argv](std::string_view token) {
+        return std::find(argv.begin(), argv.end(), token) != argv.end();
+      };
+      if (argv.front() == "adb") {
+        adb_timeouts_.push_back(options.timeout);
+        if (has("devices")) {
+          return next(adb_devices_, adb_devices_calls_);
+        }
+        if (has("reboot")) {
+          return next(adb_reboot_, adb_reboot_calls_);
+        }
+        return ok_result();
       }
-      return results[index];
+      if (argv.front() == "fastboot") {
+        fastboot_timeouts_.push_back(options.timeout);
+        if (has("devices")) {
+          return next(fastboot_devices_, fastboot_devices_calls_);
+        }
+        if (has("getvar")) {
+          fastboot_getvar_merge_flags_.push_back(options.merge_stderr);
+          return next(fastboot_getvar_, fastboot_getvar_calls_);
+        }
+        return ok_result();
+      }
+      return ok_result();
     };
   }
 
   std::size_t adb_calls() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return adb_calls_;
+    return adb_devices_calls_ + adb_reboot_calls_;
   }
 
   std::size_t fastboot_calls() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return fastboot_calls_;
+    return fastboot_devices_calls_ + fastboot_getvar_calls_;
+  }
+
+  std::size_t adb_reboot_calls() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return adb_reboot_calls_;
+  }
+
+  std::size_t fastboot_getvar_calls() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return fastboot_getvar_calls_;
   }
 
   std::vector<std::chrono::milliseconds> adb_timeouts() const {
@@ -78,14 +117,36 @@ class ScriptedRunner {
     return adb_timeouts_;
   }
 
+  std::vector<bool> fastboot_getvar_merge_flags() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return fastboot_getvar_merge_flags_;
+  }
+
  private:
+  static platform::ProcessResult next(std::vector<platform::ProcessResult>& results,
+                                      std::size_t& calls) {
+    const std::size_t index = calls++;
+    if (results.empty()) {
+      return ok_result();
+    }
+    if (index >= results.size()) {
+      return results.back();
+    }
+    return results[index];
+  }
+
   mutable std::mutex mutex_;
-  std::vector<platform::ProcessResult> adb_;
-  std::vector<platform::ProcessResult> fastboot_;
+  std::vector<platform::ProcessResult> adb_devices_;
+  std::vector<platform::ProcessResult> fastboot_devices_;
+  std::vector<platform::ProcessResult> adb_reboot_;
+  std::vector<platform::ProcessResult> fastboot_getvar_;
   std::vector<std::chrono::milliseconds> adb_timeouts_;
   std::vector<std::chrono::milliseconds> fastboot_timeouts_;
-  std::size_t adb_calls_ = 0;
-  std::size_t fastboot_calls_ = 0;
+  std::vector<bool> fastboot_getvar_merge_flags_;
+  std::size_t adb_devices_calls_ = 0;
+  std::size_t adb_reboot_calls_ = 0;
+  std::size_t fastboot_devices_calls_ = 0;
+  std::size_t fastboot_getvar_calls_ = 0;
 };
 
 struct FakeClock {
@@ -253,7 +314,7 @@ TEST(DeviceService, WaitForReturnsOriginalErrorAfterFourConsecutiveFailures) {
   auto result = service.wait_for("SERIAL", domain::DeviceState::Fastboot,
                                  make_wait(5000ms, 100ms));
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::ToolNotFound);
+  EXPECT_EQ(result.error().code, core::ErrorCode::ToolNotFound);
   EXPECT_NE(result.error().message.find("adb is not available"), std::string::npos);
   EXPECT_EQ(runner.adb_calls(), 4u);
   EXPECT_EQ(runner.fastboot_calls(), 4u);
@@ -288,7 +349,7 @@ TEST(DeviceService, WaitForReturnsCancelledWithoutRetrying) {
   auto result = service.wait_for("SERIAL", domain::DeviceState::Fastboot,
                                  make_wait(5000ms, 100ms));
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::Cancelled);
+  EXPECT_EQ(result.error().code, core::ErrorCode::Cancelled);
   EXPECT_EQ(runner.adb_calls(), 1u);
   EXPECT_TRUE(clock.sleeps.empty());
 }
@@ -301,7 +362,7 @@ TEST(DeviceService, WaitForReturnsCancelledWhenOnlyFastbootIsCancelled) {
   auto result = service.wait_for("SERIAL", domain::DeviceState::Fastboot,
                                  make_wait(5000ms, 100ms));
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::Cancelled);
+  EXPECT_EQ(result.error().code, core::ErrorCode::Cancelled);
   EXPECT_EQ(runner.adb_calls(), 1u);
   EXPECT_TRUE(clock.sleeps.empty());
 }
@@ -314,7 +375,7 @@ TEST(DeviceService, WaitForRejectsPollIntervalBelowMinimum) {
   auto result =
       service.wait_for("SERIAL", domain::DeviceState::Fastboot, make_wait(1000ms, 50ms));
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::Usage);
+  EXPECT_EQ(result.error().code, core::ErrorCode::Usage);
   EXPECT_NE(result.error().message.find("100"), std::string::npos);
   EXPECT_EQ(runner.adb_calls(), 0u);
   EXPECT_TRUE(clock.sleeps.empty());
@@ -328,7 +389,48 @@ TEST(DeviceService, WaitForRejectsNegativeTimeout) {
   auto result =
       service.wait_for("SERIAL", domain::DeviceState::Fastboot, make_wait(-1ms, 100ms));
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ExitCode::Usage);
+  EXPECT_EQ(result.error().code, core::ErrorCode::Usage);
+}
+
+TEST(DeviceService, RejectsInvalidSerialBeforeRunningTools) {
+  ScriptedRunner runner({}, {});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto waited =
+      service.wait_for("bad serial", domain::DeviceState::Fastboot, make_wait(1000ms, 100ms));
+  ASSERT_FALSE(waited.ok());
+  EXPECT_EQ(waited.error().code, core::ErrorCode::Usage);
+
+  auto entered = service.enter_fastboot("bad serial", make_wait(1000ms, 100ms));
+  ASSERT_FALSE(entered.ok());
+  EXPECT_EQ(entered.error().code, core::ErrorCode::Usage);
+
+  auto getvar = service.getvar(std::string("bad serial"), "all", {}, {});
+  ASSERT_FALSE(getvar.ok());
+  EXPECT_EQ(getvar.error().code, core::ErrorCode::Usage);
+
+  EXPECT_EQ(runner.adb_calls(), 0u);
+  EXPECT_EQ(runner.fastboot_calls(), 0u);
+}
+
+TEST(DeviceService, WaitForRejectsTimeoutAndPollIntervalOverflow) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")}, {ok_result("")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto timeout =
+      service.wait_for("SERIAL", domain::DeviceState::Fastboot,
+                       make_wait(services::kMaxWaitTimeout + 1ms, 100ms));
+  ASSERT_FALSE(timeout.ok());
+  EXPECT_EQ(timeout.error().code, core::ErrorCode::Usage);
+  EXPECT_EQ(runner.adb_calls(), 0u);
+
+  auto poll = service.wait_for("SERIAL", domain::DeviceState::Fastboot,
+                               make_wait(1000ms, services::kMaxWaitTimeout + 1ms));
+  ASSERT_FALSE(poll.ok());
+  EXPECT_EQ(poll.error().code, core::ErrorCode::Usage);
+  EXPECT_EQ(runner.adb_calls(), 0u);
 }
 
 TEST(DeviceService, EnterFastbootRequiresAdbGoneAndFastbootPresent) {
@@ -342,17 +444,20 @@ TEST(DeviceService, EnterFastbootRequiresAdbGoneAndFastbootPresent) {
   auto result = service.enter_fastboot("SERIAL", make_wait(2000ms, 100ms));
   ASSERT_TRUE(result.ok()) << result.error().message;
   EXPECT_TRUE(result.value().reached);
-  EXPECT_EQ(result.value().polls, 3u);
+  EXPECT_EQ(result.value().polls, 2u);
   EXPECT_EQ(result.value().target, domain::DeviceState::Fastboot);
   ASSERT_TRUE(result.value().target_device.has_value());
   EXPECT_EQ(result.value().target_device->state, domain::DeviceState::Fastboot);
+  EXPECT_EQ(runner.adb_reboot_calls(), 1u);
 }
 
 TEST(DeviceService, EnterFastbootWaitsWhileBothTransportsReportSerial) {
   ScriptedRunner runner(
       {ok_result("List of devices attached\nSERIAL\tdevice\n"),
+       ok_result("List of devices attached\nSERIAL\tdevice\n"),
        ok_result("List of devices attached\n")},
-      {ok_result("SERIAL\tfastboot\n"), ok_result("SERIAL\tfastboot\n")});
+      {ok_result("SERIAL\tfastboot\n"), ok_result("SERIAL\tfastboot\n"),
+       ok_result("SERIAL\tfastboot\n")});
   FakeClock clock;
   auto service = make_service(runner, clock);
 
@@ -362,6 +467,7 @@ TEST(DeviceService, EnterFastbootWaitsWhileBothTransportsReportSerial) {
   EXPECT_EQ(result.value().polls, 2u);
   ASSERT_EQ(clock.sleeps.size(), 1u);
   EXPECT_EQ(clock.sleeps[0].count(), 100);
+  EXPECT_EQ(runner.adb_reboot_calls(), 0u);
 }
 
 TEST(DeviceService, EnterFastbootTimesOutWhenOnlyAdbDisappears) {
@@ -377,6 +483,157 @@ TEST(DeviceService, EnterFastbootTimesOutWhenOnlyAdbDisappears) {
   EXPECT_FALSE(result.value().reached);
   EXPECT_EQ(result.value().polls, 3u);
   EXPECT_FALSE(result.value().target_device.has_value());
+  EXPECT_EQ(runner.adb_reboot_calls(), 1u);
+}
+
+TEST(DeviceService, EnterFastbootSkipsRebootWhenAlreadyInFastboot) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")},
+                        {ok_result("SERIAL\tfastboot\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.enter_fastboot("SERIAL", make_wait(1000ms, 100ms));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(result.value().reached);
+  EXPECT_EQ(result.value().polls, 1u);
+  EXPECT_EQ(runner.adb_reboot_calls(), 0u);
+}
+
+TEST(DeviceService, EnterFastbootReturnsRebootFailureWithoutWaiting) {
+  ScriptedRunner runner({ok_result("List of devices attached\nSERIAL\tdevice\n")},
+                        {ok_result("")});
+  auto failed_reboot = ok_result("");
+  failed_reboot.exit_code = 1;
+  failed_reboot.stderr_text = "adb: reboot failed\n";
+  runner.set_adb_reboot_results({failed_reboot});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.enter_fastboot("SERIAL", make_wait(2000ms, 100ms));
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, core::ErrorCode::NonZeroExit);
+  EXPECT_EQ(runner.adb_reboot_calls(), 1u);
+  EXPECT_EQ(runner.adb_calls(), 2u);
+  EXPECT_EQ(runner.fastboot_calls(), 1u);
+  EXPECT_TRUE(clock.sleeps.empty());
+}
+
+TEST(DeviceService, GetvarSelectsFastbootRunsMergedAndParses) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")},
+                        {ok_result("SERIAL\tfastboot\n")});
+  runner.set_fastboot_getvar_results(
+      {ok_result("(bootloader) current-slot: a\nFinished. Total time: 0.001s\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.getvar(std::nullopt, "current-slot", {}, {});
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_EQ(result.value().serial, "SERIAL");
+  EXPECT_EQ(result.value().variable, "current-slot");
+  ASSERT_EQ(result.value().entries.size(), 1u);
+  EXPECT_EQ(result.value().entries[0].key, "current-slot");
+  EXPECT_EQ(result.value().entries[0].value, "a");
+  EXPECT_EQ(runner.fastboot_getvar_calls(), 1u);
+  const auto merge_flags = runner.fastboot_getvar_merge_flags();
+  ASSERT_EQ(merge_flags.size(), 1u);
+  EXPECT_TRUE(merge_flags[0]);
+}
+
+TEST(DeviceService, GetvarAllowsFastbootdState) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")},
+                        {ok_result("SERIAL\tfastbootd\n")});
+  runner.set_fastboot_getvar_results({ok_result("(bootloader) is-userspace: yes\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.getvar(std::nullopt, "is-userspace", {}, {});
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_EQ(result.value().entries.size(), 1u);
+  EXPECT_EQ(result.value().entries[0].value, "yes");
+}
+
+TEST(DeviceService, GetvarRequiresFastbootState) {
+  ScriptedRunner runner({ok_result("List of devices attached\nSERIAL\tdevice\n")},
+                        {ok_result("")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.getvar(std::nullopt, "all", {}, {});
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, core::ErrorCode::WrongDeviceState);
+  EXPECT_EQ(runner.fastboot_getvar_calls(), 0u);
+}
+
+TEST(DeviceService, GetvarMapsUnauthorizedState) {
+  ScriptedRunner runner({ok_result("List of devices attached\nSERIAL\tunauthorized\n")},
+                        {ok_result("")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.getvar(std::nullopt, "all", {}, {});
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, core::ErrorCode::Unauthorized);
+}
+
+TEST(DeviceService, GetvarMapsNoDeviceAndMultipleDevices) {
+  {
+    ScriptedRunner runner({ok_result("List of devices attached\n")}, {ok_result("")});
+    FakeClock clock;
+    auto service = make_service(runner, clock);
+    auto result = service.getvar(std::nullopt, "all", {}, {});
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().code, core::ErrorCode::NoDevice);
+  }
+  {
+    ScriptedRunner runner(
+        {ok_result("List of devices attached\nA\tdevice\nB\tdevice\n")}, {ok_result("")});
+    FakeClock clock;
+    auto service = make_service(runner, clock);
+    auto result = service.getvar(std::nullopt, "all", {}, {});
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.error().code, core::ErrorCode::MultipleDevices);
+  }
+}
+
+TEST(DeviceService, GetvarFailureAndParserErrorIncludeMergedOutput) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")},
+                        {ok_result("SERIAL\tfastboot\n")});
+  auto failed = ok_result("fastboot: error: device busy\n");
+  failed.exit_code = 1;
+  runner.set_fastboot_getvar_results({failed});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto failure = service.getvar(std::nullopt, "all", {}, {});
+  ASSERT_FALSE(failure.ok());
+  EXPECT_EQ(failure.error().code, core::ErrorCode::NonZeroExit);
+  ASSERT_TRUE(failure.error().exit_status.has_value());
+  EXPECT_EQ(*failure.error().exit_status, 1);
+  EXPECT_TRUE(error_context_contains(failure.error(), "merged stdout+stderr"));
+  EXPECT_TRUE(error_context_contains(failure.error(), "device busy"));
+
+  ScriptedRunner parser_runner({ok_result("List of devices attached\n")},
+                               {ok_result("SERIAL\tfastboot\n")});
+  parser_runner.set_fastboot_getvar_results({ok_result("noise without colon\n")});
+  FakeClock parser_clock;
+  auto parser_service = make_service(parser_runner, parser_clock);
+  auto parse_error = parser_service.getvar(std::nullopt, "all", {}, {});
+  ASSERT_FALSE(parse_error.ok());
+  EXPECT_EQ(parse_error.error().code, core::ErrorCode::ParseError);
+  EXPECT_TRUE(error_context_contains(parse_error.error(), "merged stdout+stderr"));
+  EXPECT_TRUE(error_context_contains(parse_error.error(), "noise without colon"));
+}
+
+TEST(DeviceService, GetvarRejectsInvalidVariableBeforeSelection) {
+  ScriptedRunner runner({}, {});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.getvar(std::nullopt, "bad variable", {}, {});
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, core::ErrorCode::Usage);
+  EXPECT_EQ(runner.adb_calls(), 0u);
+  EXPECT_EQ(runner.fastboot_calls(), 0u);
 }
 
 TEST(DeviceService, SelectUsesGroupedDevices) {
@@ -387,7 +644,7 @@ TEST(DeviceService, SelectUsesGroupedDevices) {
 
   auto multiple = service.select(std::nullopt, {}, {});
   ASSERT_FALSE(multiple.ok());
-  EXPECT_EQ(multiple.error().code, core::ExitCode::MultipleDevices);
+  EXPECT_EQ(multiple.error().code, core::ErrorCode::MultipleDevices);
 
   auto selected = service.select(std::string("B"), {}, {});
   ASSERT_TRUE(selected.ok()) << selected.error().message;

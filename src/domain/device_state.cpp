@@ -96,23 +96,96 @@ const DeviceGroup* find_device(const std::vector<DeviceGroup>& devices, std::str
 
 core::Result<DeviceGroup> select_device(const std::vector<DeviceGroup>& devices,
                                         const std::optional<std::string>& serial) {
+  if (devices.empty()) {
+    return core::Error{core::ErrorCode::NoDevice, "no devices detected",
+                       "connect a device and check USB debugging/authorization", {}};
+  }
   if (serial.has_value()) {
     if (const DeviceGroup* device = find_device(devices, *serial)) {
       return *device;
     }
-    return core::Error{core::ExitCode::DeviceNotFound,
+    return core::Error{core::ErrorCode::DeviceNotFound,
                        "device '" + *serial + "' was not found",
-                       devices.empty() ? std::string{} : detected_serials(devices)};
-  }
-
-  if (devices.empty()) {
-    return core::Error{core::ExitCode::DeviceNotFound, "no devices detected", ""};
+                       "check the serial or reconnect the device",
+                       {detected_serials(devices)}};
   }
   if (devices.size() > 1u) {
-    return core::Error{core::ExitCode::MultipleDevices,
-                       "multiple devices detected; specify --serial", detected_serials(devices)};
+    return core::Error{core::ErrorCode::MultipleDevices,
+                       "multiple devices detected; specify --serial",
+                       "rerun with --serial <serial>", {detected_serials(devices)}};
   }
   return devices.front();
+}
+
+std::vector<DeviceStateChange> DeviceStateMachine::observe(
+    const std::vector<DeviceGroup>& devices,
+    std::chrono::steady_clock::time_point observed_at) {
+  std::vector<DeviceStateChange> changes;
+  std::map<std::string, DeviceState> present;
+  for (const auto& group : devices) {
+    present.emplace(group.serial, group.state);
+  }
+
+  for (const auto& group : devices) {
+    auto found = entries_.find(group.serial);
+    if (found == entries_.end()) {
+      Entry entry;
+      entry.current = group.state;
+      entry.last_known = group.state;
+      entry.observed_at = observed_at;
+      entries_.emplace(group.serial, std::move(entry));
+      changes.push_back(
+          DeviceStateChange{group.serial, std::nullopt, group.state, observed_at});
+      continue;
+    }
+
+    Entry& entry = found->second;
+    if (!entry.current.has_value() || *entry.current != group.state) {
+      changes.push_back(
+          DeviceStateChange{group.serial, entry.current, group.state, observed_at});
+    }
+    entry.current = group.state;
+    entry.last_known = group.state;
+    entry.observed_at = observed_at;
+  }
+
+  for (auto& [serial, entry] : entries_) {
+    if (present.find(serial) != present.end()) {
+      continue;
+    }
+    if (entry.current.has_value()) {
+      changes.push_back(DeviceStateChange{serial, entry.current, std::nullopt, observed_at});
+      entry.current.reset();
+      entry.observed_at = observed_at;
+    }
+  }
+  return changes;
+}
+
+std::optional<DeviceState> DeviceStateMachine::state_of(std::string_view serial) const {
+  const auto found = entries_.find(std::string(serial));
+  if (found == entries_.end()) {
+    return std::nullopt;
+  }
+  return found->second.current;
+}
+
+std::optional<DeviceState> DeviceStateMachine::last_known_state_of(
+    std::string_view serial) const {
+  const auto found = entries_.find(std::string(serial));
+  if (found == entries_.end()) {
+    return std::nullopt;
+  }
+  return found->second.last_known;
+}
+
+std::optional<std::chrono::steady_clock::time_point> DeviceStateMachine::observed_at(
+    std::string_view serial) const {
+  const auto found = entries_.find(std::string(serial));
+  if (found == entries_.end()) {
+    return std::nullopt;
+  }
+  return found->second.observed_at;
 }
 
 bool group_matches(const DeviceGroup& group, DeviceState target) {

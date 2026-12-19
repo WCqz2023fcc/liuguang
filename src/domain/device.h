@@ -45,4 +45,8 @@ std::string_view to_string(DeviceTransport transport);
 // DeviceState::Unknown.
 DeviceState device_state_from_token(std::string_view token);
 
+// True for non-empty visible ASCII without whitespace (the serial form passed
+// to adb/fastboot as -s <serial>).
+bool is_valid_serial(std::string_view serial);
+
 }  // namespace ft::domain

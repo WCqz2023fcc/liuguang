@@ -7,7 +7,7 @@
 #include "test_util.h"
 
 using namespace ft::domain;
-using ft::core::ExitCode;
+using ft::core::ErrorCode;
 
 namespace {
 
@@ -108,30 +108,30 @@ TEST(ParseAdbDevices, HeaderOnlyIsEmptySuccess) {
 TEST(ParseAdbDevices, RejectsEmptyOutput) {
   auto result = parse_adb_devices("");
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, ExitCode::ParseError);
+  EXPECT_EQ(result.error().code, ErrorCode::ParseError);
   EXPECT_NE(result.error().message.find("List of devices attached"), std::string::npos);
 }
 
 TEST(ParseAdbDevices, RequiresHeaderEvenWhenLineLooksLikeADevice) {
   auto result = parse_adb_devices("R58M123456A\tdevice\n");
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, ExitCode::ParseError);
-  EXPECT_NE(result.error().detail.find("R58M123456A"), std::string::npos);
+  EXPECT_EQ(result.error().code, ErrorCode::ParseError);
+  EXPECT_TRUE(error_context_contains(result.error(), "R58M123456A"));
 }
 
 TEST(ParseAdbDevices, RejectsMalformedLineWithOutputTail) {
   auto result = parse_adb_devices("List of devices attached\nONLYONE\n");
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, ExitCode::ParseError);
+  EXPECT_EQ(result.error().code, ErrorCode::ParseError);
   EXPECT_NE(result.error().message.find("line 2"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("ONLYONE"), std::string::npos);
+  EXPECT_TRUE(error_context_contains(result.error(), "ONLYONE"));
 }
 
 TEST(ParseAdbDevices, RejectsErrorTextWithoutHeader) {
   auto result = parse_adb_devices("adb: failed to start server\n");
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, ExitCode::ParseError);
-  EXPECT_NE(result.error().detail.find("failed to start server"), std::string::npos);
+  EXPECT_EQ(result.error().code, ErrorCode::ParseError);
+  EXPECT_TRUE(error_context_contains(result.error(), "failed to start server"));
 }
 
 TEST(ParseFastbootDevices, ParsesFixture) {
@@ -162,12 +162,22 @@ TEST(ParseFastbootDevices, EmptyOutputIsEmptySuccess) {
   EXPECT_TRUE(result.value().devices.empty());
 }
 
-TEST(ParseFastbootDevices, RejectsMissingStateColumn) {
+TEST(ParseFastbootDevices, AcceptsSerialOnlyLine) {
+  auto result = parse_fastboot_devices(read_fixture("fastboot_devices_serial_only.txt"));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  ASSERT_EQ(result.value().devices.size(), 1u);
+  EXPECT_EQ(result.value().devices[0].serial, "R58M123456A");
+  EXPECT_EQ(result.value().devices[0].state, DeviceState::Fastboot);
+  EXPECT_TRUE(result.value().devices[0].raw_state.empty());
+}
+
+TEST(ParseFastbootDevices, RejectsEmptySerialLine) {
   auto result = parse_fastboot_devices(read_fixture("fastboot_devices_bad.txt"));
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, ExitCode::ParseError);
+  EXPECT_EQ(result.error().code, ErrorCode::ParseError);
+  EXPECT_NE(result.error().message.find("empty serial"), std::string::npos);
   EXPECT_NE(result.error().message.find("line 1"), std::string::npos);
-  EXPECT_NE(result.error().detail.find("R58M123456A"), std::string::npos);
+  EXPECT_TRUE(error_context_contains(result.error(), "fastboot"));
 }
 
 TEST(ParseFastbootDevices, SkipsNoPermissionsLineWithWarning) {
@@ -245,8 +255,24 @@ TEST(ParseGetvar, FailsWhenThereAreNoEntries) {
   auto result =
       parse_getvar("FAILED (remote: 'unknown command')\nFinished. Total time: 0.001s\n");
   ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, ExitCode::ParseError);
-  EXPECT_NE(result.error().detail.find("FAILED"), std::string::npos);
+  EXPECT_EQ(result.error().code, ErrorCode::ParseError);
+  EXPECT_TRUE(error_context_contains(result.error(), "FAILED"));
+}
+
+TEST(ParseGetvar, KeepsAllKeyColonKeysAndDuplicates) {
+  auto result = parse_getvar(
+      "(bootloader) all:\n"
+      "(bootloader) has-slot:boot: yes\n"
+      "(bootloader) has-slot:boot: yes\n");
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& entries = result.value().entries;
+  ASSERT_EQ(entries.size(), 3u);
+  EXPECT_EQ(entries[0].key, "all");
+  EXPECT_EQ(entries[0].value, "");
+  EXPECT_EQ(entries[1].key, "has-slot:boot");
+  EXPECT_EQ(entries[1].value, "yes");
+  EXPECT_EQ(entries[2].key, "has-slot:boot");
+  EXPECT_EQ(entries[2].value, "yes");
 }
 
 TEST(ParseGetvar, HandlesCrLfAndBootloaderPrefix) {

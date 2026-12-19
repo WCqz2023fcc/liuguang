@@ -323,122 +323,136 @@ ProcessResult run_impl(const std::vector<std::string>& argv, const ProcessOption
   bool cancelled = false;
   bool timed_out = false;
   bool exited = false;
+  bool reaped = false;
 
-  for (;;) {
-    if (opts.cancel != nullptr && opts.cancel->cancelled.load()) {
-      cancelled = true;
-      break;
-    }
-    if (has_timeout && Clock::now() >= deadline) {
-      timed_out = true;
-      break;
-    }
-    if (out_sink.eof && err_sink.eof) {
-      if (!exited) {
-        int status = 0;
-        const pid_t w = waitpid(pid, &status, WNOHANG);
-        if (w == pid) {
-          exited = true;
-          result.exit_code = decode_exit_status(status);
-        } else if (w < 0 && errno != EINTR) {
-          stop_reason = ProcessError::WaitFailed;
+  try {
+    for (;;) {
+      if (opts.cancel != nullptr && opts.cancel->cancelled.load()) {
+        cancelled = true;
+        break;
+      }
+      if (has_timeout && Clock::now() >= deadline) {
+        timed_out = true;
+        break;
+      }
+      if (out_sink.eof && err_sink.eof) {
+        if (!exited) {
+          int status = 0;
+          const pid_t w = waitpid(pid, &status, WNOHANG);
+          if (w == pid) {
+            exited = true;
+            reaped = true;
+            result.exit_code = decode_exit_status(status);
+          } else if (w < 0 && errno != EINTR) {
+            stop_reason = ProcessError::WaitFailed;
+            break;
+          }
+        }
+        if (exited) break;
+      }
+
+      pollfd fds[2];
+      nfds_t nfds = 0;
+      int out_idx = -1;
+      int err_idx = -1;
+      if (!out_sink.eof) {
+        out_idx = static_cast<int>(nfds);
+        fds[nfds++] = {out_sink.fd, POLLIN, 0};
+      }
+      if (!err_sink.eof) {
+        err_idx = static_cast<int>(nfds);
+        fds[nfds++] = {err_sink.fd, POLLIN, 0};
+      }
+
+      int wait_ms = kPollSliceMs;
+      if (has_timeout) {
+        const auto remaining =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        if (remaining < wait_ms) wait_ms = remaining < 0 ? 0 : static_cast<int>(remaining);
+      }
+      if (opts.cancel != nullptr) wait_ms = std::min(wait_ms, kCancelPollMs);
+
+      const int prc = poll(fds, nfds, wait_ms);
+      if (prc < 0) {
+        if (errno == EINTR) continue;
+        stop_reason = ProcessError::IoError;
+        break;
+      }
+      if (prc == 0) continue;
+
+      if (out_idx >= 0 && (fds[out_idx].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
+        if (!drain(out_sink, limited, total_captured, opts.max_capture_bytes, truncated)) {
+          stop_reason = ProcessError::IoError;
           break;
         }
       }
-      if (exited) break;
-    }
-
-    pollfd fds[2];
-    nfds_t nfds = 0;
-    int out_idx = -1;
-    int err_idx = -1;
-    if (!out_sink.eof) {
-      out_idx = static_cast<int>(nfds);
-      fds[nfds++] = {out_sink.fd, POLLIN, 0};
-    }
-    if (!err_sink.eof) {
-      err_idx = static_cast<int>(nfds);
-      fds[nfds++] = {err_sink.fd, POLLIN, 0};
-    }
-
-    int wait_ms = kPollSliceMs;
-    if (has_timeout) {
-      const auto remaining =
-          std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
-      if (remaining < wait_ms) wait_ms = remaining < 0 ? 0 : static_cast<int>(remaining);
-    }
-    if (opts.cancel != nullptr) wait_ms = std::min(wait_ms, kCancelPollMs);
-
-    const int prc = poll(fds, nfds, wait_ms);
-    if (prc < 0) {
-      if (errno == EINTR) continue;
-      stop_reason = ProcessError::IoError;
-      break;
-    }
-    if (prc == 0) continue;
-
-    if (out_idx >= 0 && (fds[out_idx].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
-      if (!drain(out_sink, limited, total_captured, opts.max_capture_bytes, truncated)) {
-        stop_reason = ProcessError::IoError;
-        break;
+      if (err_idx >= 0 && (fds[err_idx].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
+        if (!drain(err_sink, limited, total_captured, opts.max_capture_bytes, truncated)) {
+          stop_reason = ProcessError::IoError;
+          break;
+        }
       }
     }
-    if (err_idx >= 0 && (fds[err_idx].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
-      if (!drain(err_sink, limited, total_captured, opts.max_capture_bytes, truncated)) {
-        stop_reason = ProcessError::IoError;
-        break;
-      }
-    }
-  }
 
-  if (cancelled || timed_out || stop_reason == ProcessError::IoError) {
-    // Escalate: SIGTERM to the process group, grace period, then SIGKILL.
-    kill(-pid, SIGTERM);
-    const auto grace_deadline = Clock::now() + std::chrono::milliseconds(kTermGraceMs);
-    int status = 0;
-    bool reaped = false;
-    for (;;) {
-      const pid_t w = waitpid(pid, &status, WNOHANG);
-      if (w == pid) {
-        reaped = true;
-        break;
-      }
-      if (w < 0 && errno != EINTR) break;
-      if (Clock::now() >= grace_deadline) break;
-      usleep(10 * 1000);
-    }
-    if (!reaped) {
-      kill(-pid, SIGKILL);
+    if (cancelled || timed_out || stop_reason == ProcessError::IoError) {
+      // Escalate: SIGTERM to the process group, grace period, then SIGKILL.
+      kill(-pid, SIGTERM);
+      const auto grace_deadline = Clock::now() + std::chrono::milliseconds(kTermGraceMs);
+      int status = 0;
       for (;;) {
-        const pid_t w = waitpid(pid, &status, 0);
+        const pid_t w = waitpid(pid, &status, WNOHANG);
         if (w == pid) {
           reaped = true;
           break;
         }
-        if (w < 0 && errno == EINTR) continue;
-        break;
+        if (w < 0 && errno != EINTR) break;
+        if (Clock::now() >= grace_deadline) break;
+        usleep(10 * 1000);
+      }
+      if (!reaped) {
+        kill(-pid, SIGKILL);
+        for (;;) {
+          const pid_t w = waitpid(pid, &status, 0);
+          if (w == pid) {
+            reaped = true;
+            break;
+          }
+          if (w < 0 && errno == EINTR) continue;
+          break;
+        }
+      }
+      if (reaped) result.exit_code = decode_exit_status(status);
+      // Collect lines the child wrote before dying (e.g. handler output on TERM).
+      drain(out_sink, limited, total_captured, opts.max_capture_bytes, truncated);
+      drain(err_sink, limited, total_captured, opts.max_capture_bytes, truncated);
+      if (streaming) {
+        if (out_sink.splitter) out_sink.splitter->flush();
+        if (err_sink.splitter) err_sink.splitter->flush();
+      }
+    } else if (!exited) {
+      // Could not tell whether the child exited; reap it before returning.
+      int status = 0;
+      pid_t w;
+      do {
+        w = waitpid(pid, &status, 0);
+      } while (w < 0 && errno == EINTR);
+      if (w != pid) {
+        stop_reason = ProcessError::WaitFailed;
+      } else {
+        reaped = true;
+        result.exit_code = decode_exit_status(status);
       }
     }
-    if (reaped) result.exit_code = decode_exit_status(status);
-    // Collect lines the child wrote before dying (e.g. handler output on TERM).
-    drain(out_sink, limited, total_captured, opts.max_capture_bytes, truncated);
-    drain(err_sink, limited, total_captured, opts.max_capture_bytes, truncated);
-    if (streaming) {
-      if (out_sink.splitter) out_sink.splitter->flush();
-      if (err_sink.splitter) err_sink.splitter->flush();
+  } catch (...) {
+    if (!reaped) {
+      kill(-pid, SIGKILL);
+      int status = 0;
+      while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+      }
     }
-  } else if (!exited) {
-    // Could not tell whether the child exited; reap it before returning.
-    int status = 0;
-    pid_t w;
-    do {
-      w = waitpid(pid, &status, 0);
-    } while (w < 0 && errno == EINTR);
-    if (w != pid) {
-      stop_reason = ProcessError::WaitFailed;
-    } else {
-      result.exit_code = decode_exit_status(status);
-    }
+    close_fd(out_pipe.r);
+    close_fd(err_pipe.r);
+    throw;
   }
 
   close_fd(out_pipe.r);
