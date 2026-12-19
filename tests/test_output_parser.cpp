@@ -278,6 +278,17 @@ TEST(ParseGetvar, WarnsOnUnrecognizedLine) {
   EXPECT_NE(result.value().warnings[0].find("line 2"), std::string::npos);
 }
 
+TEST(ParseGetvar, SkipsFastbootWaitingLine) {
+  auto result = parse_getvar(
+      "< waiting for R58M123456A>\n"
+      "(bootloader) current-slot: a\n"
+      "Finished. Total time: 0.001s\n");
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  ASSERT_EQ(result.value().entries.size(), 1u);
+  EXPECT_EQ(result.value().entries[0].key, "current-slot");
+  EXPECT_TRUE(result.value().warnings.empty());
+}
+
 TEST(ParseGetvar, FailsWhenThereAreNoEntries) {
   auto result =
       parse_getvar("FAILED (remote: 'unknown command')\nFinished. Total time: 0.001s\n");

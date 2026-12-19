@@ -213,7 +213,7 @@ core::Result<GetvarParseResult> parse_getvar(std::string_view output) {
     }
     if (content.empty() || starts_with(content, "Finished. Total time") ||
         starts_with(content, "OKAY") || starts_with(content, "FAILED") ||
-        starts_with(content, "fastboot: error:")) {
+        starts_with(content, "fastboot: error:") || starts_with(content, "< waiting for")) {
       continue;
     }
 
