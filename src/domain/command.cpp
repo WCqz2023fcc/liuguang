@@ -14,6 +14,12 @@ std::optional<core::Error> validate_token(std::string_view value, std::string_vi
   if (value.empty()) {
     return core::Error{core::ExitCode::Usage, std::string(name) + " must not be empty", ""};
   }
+  if (value.front() == '-') {
+    return core::Error{core::ExitCode::Usage,
+                       std::string(name) + " must not start with '-': '" + std::string(value) +
+                           "'",
+                       ""};
+  }
   for (char c : value) {
     if (core::is_ascii_space(c)) {
       return core::Error{core::ExitCode::Usage,

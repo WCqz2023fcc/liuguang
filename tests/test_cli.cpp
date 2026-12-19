@@ -40,20 +40,24 @@ class FakeTools {
 
   [[nodiscard]] const std::filesystem::path& dir() const { return dir_; }
 
-  std::filesystem::path write_tool(const std::string& name, const std::string& output) const {
+  std::filesystem::path write_script(const std::string& name,
+                                     const std::string& body) const {
     const std::filesystem::path path = dir_ / name;
     std::ofstream out(path, std::ios::binary);
-    out << "#!/bin/sh\n"
-        << "cat <<'FT_CLI_EOF'\n"
-        << output;
-    if (output.empty() || output.back() != '\n') {
-      out << '\n';
-    }
-    out << "FT_CLI_EOF\n";
+    out << "#!/bin/sh\n" << body;
     out.close();
     std::filesystem::permissions(path, std::filesystem::perms::owner_all,
                                  std::filesystem::perm_options::add);
     return path;
+  }
+
+  std::filesystem::path write_tool(const std::string& name, const std::string& output) const {
+    std::string body = "cat <<'FT_CLI_EOF'\n" + output;
+    if (output.empty() || output.back() != '\n') {
+      body += '\n';
+    }
+    body += "FT_CLI_EOF\n";
+    return write_script(name, body);
   }
 
  private:
@@ -111,6 +115,26 @@ TEST(CliDevices, JsonOutputContainsDevicesAndWarnings) {
   EXPECT_TRUE(found_fastboot);
 }
 
+TEST(CliDevices, JsonOutputHandlesLongUtf8Warnings) {
+  std::string adb_output = "List of devices attached\nSERIAL\tdevice ";
+  for (int i = 0; i < 70; ++i) {
+    adb_output += "中";
+  }
+  adb_output += "\n";
+
+  FakeTools tools;
+  const auto adb = tools.write_tool("adb", adb_output);
+  const auto fastboot = tools.write_tool("fastboot", "");
+
+  const auto result = run_ft(
+      {"devices", "--json", "--adb-path", adb.string(), "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  ASSERT_EQ(document["devices"].size(), 1u);
+  ASSERT_EQ(document["warnings"].size(), 1u);
+}
+
 TEST(CliDevices, HumanOutputListsDevices) {
   FakeTools tools;
   const auto adb = tools.write_tool(
@@ -162,6 +186,42 @@ TEST(CliDevices, DryRunPrintsCommandsWithoutExecuting) {
   EXPECT_EQ(json_string(document["commands"][1][0]), "/nonexistent/ft-fastboot");
 }
 
+TEST(CliDevices, DryRunJsonSanitizesInvalidUtf8Arguments) {
+  std::string bad_devices = "/tmp/ft-bad-adb";
+  bad_devices.push_back(static_cast<char>(0xFF));
+
+  const auto result = run_ft(
+      {"devices", "--dry-run", "--json", "--adb-path", bad_devices,
+       "--fastboot-path", "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  ASSERT_EQ(document["commands"].size(), 2u);
+  EXPECT_FALSE(json_string(document["commands"][0][0]).empty());
+}
+
+TEST(CliDevices, ToolFailureReturnsExitCode1) {
+  FakeTools tools;
+  const auto adb = tools.write_script(
+      "adb", "printf 'adb: error: cannot start server\\n' >&2\nexit 1\n");
+  const auto fastboot = tools.write_tool("fastboot", "");
+
+  const auto result = run_ft(
+      {"devices", "--adb-path", adb.string(), "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 1);
+  EXPECT_NE(result.stderr_text.find("adb exited with status 1"), std::string::npos);
+  EXPECT_NE(result.stderr_text.find("cannot start server"), std::string::npos);
+}
+
+TEST(CliDevices, HelpExitsZero) {
+  const auto result = run_ft({"devices", "--help"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 0);
+  EXPECT_NE(result.stdout_text.find("List devices visible to adb and fastboot"),
+            std::string::npos);
+}
+
 TEST(CliDevices, MissingToolReturnsExitCode3) {
   FakeTools tools;
   const auto fastboot = tools.write_tool("fastboot", "");
@@ -191,7 +251,13 @@ TEST(CliBasics, VersionAndNoArguments) {
   const auto version = run_ft({"version"});
   ASSERT_EQ(version.error, platform::ProcessError::None);
   EXPECT_EQ(version.exit_code, 0);
-  EXPECT_NE(version.stdout_text.find("ft 0.1.0"), std::string::npos);
+  EXPECT_NE(version.stdout_text.find(std::string("ft ") + FT_VERSION), std::string::npos);
+
+  const auto version_after_global = run_ft({"version", "--json"});
+  ASSERT_EQ(version_after_global.error, platform::ProcessError::None);
+  EXPECT_EQ(version_after_global.exit_code, 0);
+  EXPECT_NE(version_after_global.stdout_text.find(std::string("ft ") + FT_VERSION),
+            std::string::npos);
 
   const auto no_args = run_ft({});
   ASSERT_EQ(no_args.error, platform::ProcessError::None);

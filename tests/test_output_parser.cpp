@@ -3,6 +3,7 @@
 #include <string>
 
 #include "domain/output_parser.h"
+#include "platform/process.h"
 #include "test_util.h"
 
 using namespace ft::domain;
@@ -169,6 +170,18 @@ TEST(ParseFastbootDevices, RejectsMissingStateColumn) {
   EXPECT_NE(result.error().detail.find("R58M123456A"), std::string::npos);
 }
 
+TEST(ParseFastbootDevices, SkipsNoPermissionsLineWithWarning) {
+  auto result = parse_fastboot_devices(read_fixture("fastboot_devices_no_permissions.txt"));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& parsed = result.value();
+  ASSERT_EQ(parsed.devices.size(), 1u);
+  EXPECT_EQ(parsed.devices[0].serial, "R58M123456A");
+  EXPECT_EQ(parsed.devices[0].state, DeviceState::Fastboot);
+  ASSERT_EQ(parsed.warnings.size(), 1u);
+  EXPECT_NE(parsed.warnings[0].find("no permissions"), std::string::npos);
+  EXPECT_EQ(ft::platform::sanitize_output(parsed.warnings[0]), parsed.warnings[0]);
+}
+
 TEST(ParseFastbootDevices, WarnsOnUnknownState) {
   auto result = parse_fastboot_devices(read_fixture("fastboot_devices_unknown_state.txt"));
   ASSERT_TRUE(result.ok()) << result.error().message;
@@ -178,6 +191,20 @@ TEST(ParseFastbootDevices, WarnsOnUnknownState) {
   EXPECT_EQ(parsed.devices[1].raw_state, "mystery");
   ASSERT_EQ(parsed.warnings.size(), 1u);
   EXPECT_NE(parsed.warnings[0].find("mystery"), std::string::npos);
+}
+
+TEST(ParseAdbDevices, AbbreviatesLongTokensAtUtf8Boundary) {
+  std::string long_token;
+  for (int i = 0; i < 70; ++i) {
+    long_token += "中";
+  }
+  auto result =
+      parse_adb_devices("List of devices attached\nSERIAL\tdevice " + long_token + "\n");
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  ASSERT_EQ(result.value().devices.size(), 1u);
+  ASSERT_EQ(result.value().warnings.size(), 1u);
+  EXPECT_EQ(ft::platform::sanitize_output(result.value().warnings[0]), result.value().warnings[0]);
+  EXPECT_NE(result.value().warnings[0].find("ignoring unexpected token"), std::string::npos);
 }
 
 TEST(ParseGetvar, ParsesFixtureAndPreservesColons) {

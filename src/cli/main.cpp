@@ -22,13 +22,17 @@ int main(int argc, char** argv) {
   app.add_flag("--json", json, "Write machine-readable JSON to stdout");
   app.add_flag("--dry-run", dry_run, "Print the commands that would run without executing them");
 
+  constexpr const char* kGlobalFooter =
+      "Global options may appear before or after the subcommand: --adb-path, --fastboot-path, "
+      "--json, --dry-run.";
+
   auto* devices_cmd = app.add_subcommand("devices", "List devices visible to adb and fastboot");
   // Let global options appear after the subcommand as well as before it.
   devices_cmd->fallthrough(true);
-  devices_cmd->footer(
-      "Global options may appear before or after the subcommand: --adb-path, --fastboot-path, "
-      "--json, --dry-run.");
+  devices_cmd->footer(kGlobalFooter);
   auto* version_cmd = app.add_subcommand("version", "Print version and exit");
+  version_cmd->fallthrough(true);
+  version_cmd->footer(kGlobalFooter);
 
   if (argc == 1) {
     std::cout << app.help();

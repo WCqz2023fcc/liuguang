@@ -128,6 +128,24 @@ TEST(FastbootCommandBuilder, RejectsEmptyOrWhitespaceGetvarVariable) {
   EXPECT_NE(spaced.error().message.find("whitespace"), std::string::npos);
 }
 
+TEST(FastbootCommandBuilder, RejectsLeadingDashInGetvarAndPartitionNames) {
+  TempFile image("payload");
+  FastbootCommandBuilder builder;
+
+  auto getvar = builder.getvar("--help");
+  ASSERT_FALSE(getvar.ok());
+  EXPECT_EQ(getvar.error().code, ExitCode::Usage);
+  EXPECT_NE(getvar.error().message.find("must not start with '-'"), std::string::npos);
+
+  auto flash = builder.flash("--foo", image.path());
+  ASSERT_FALSE(flash.ok());
+  EXPECT_EQ(flash.error().code, ExitCode::Usage);
+
+  auto erase = builder.erase("--foo");
+  ASSERT_FALSE(erase.ok());
+  EXPECT_EQ(erase.error().code, ExitCode::Usage);
+}
+
 TEST(FastbootCommandBuilder, FlashValidatesImageAndCarriesRiskNote) {
   TempFile image("fake-image-payload");
   FastbootCommandBuilder builder("/opt/platform-tools/fastboot");

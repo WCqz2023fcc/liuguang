@@ -20,10 +20,11 @@ bool starts_with(std::string_view text, std::string_view prefix) {
 
 std::string abbreviate(std::string_view value) {
   constexpr std::size_t kMaxLength = 200;
-  if (value.size() <= kMaxLength) {
+  const auto prefix = core::truncate_utf8_prefix(value, kMaxLength);
+  if (prefix.size() == value.size()) {
     return std::string(value);
   }
-  std::string out(value.substr(0, kMaxLength));
+  std::string out(prefix);
   out += "...";
   return out;
 }
@@ -131,6 +132,11 @@ core::Result<DeviceParseResult> parse_fastboot_devices(std::string_view output) 
     const std::size_t line_number = i + 1;
     const auto trimmed = core::trim_ascii(lines[i]);
     if (trimmed.empty() || starts_with(trimmed, "Finished. Total time")) {
+      continue;
+    }
+    if (starts_with(trimmed, "no permissions")) {
+      result.warnings.push_back(line_message(
+          "fastboot devices", line_number, "device has no permissions; check udev rules"));
       continue;
     }
 

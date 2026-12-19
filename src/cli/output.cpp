@@ -9,9 +9,18 @@
 #include <utility>
 
 #include "nlohmann/json.hpp"
+#include "platform/process.h"
 
 namespace ft::cli {
 namespace {
+
+std::string clean(std::string_view value) {
+  return platform::sanitize_output(std::string(value));
+}
+
+std::string dump_json(const nlohmann::json& document) {
+  return document.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+}
 
 bool is_safe_shell_char(char c) {
   const auto byte = static_cast<unsigned char>(c);
@@ -62,7 +71,7 @@ std::string join_properties(const std::map<std::string, std::string>& properties
 
 void print_warnings(const std::vector<std::string>& warnings) {
   for (const auto& warning : warnings) {
-    std::cerr << "ft: warning: " << warning << '\n';
+    std::cerr << "ft: warning: " << clean(warning) << '\n';
   }
 }
 
@@ -74,16 +83,17 @@ std::string format_argv(const std::vector<std::string>& argv) {
     if (i != 0) {
       out.push_back(' ');
     }
-    out += shell_quote(argv[i]);
+    out += shell_quote(clean(argv[i]));
   }
   return out;
 }
 
 void print_error(const core::Error& error) {
-  std::cerr << "ft: error: " << error.message << '\n';
+  std::cerr << "ft: error: " << clean(error.message) << '\n';
   if (!error.detail.empty()) {
-    std::cerr << error.detail;
-    if (error.detail.back() != '\n') {
+    const std::string detail = clean(error.detail);
+    std::cerr << detail;
+    if (detail.empty() || detail.back() != '\n') {
       std::cerr << '\n';
     }
   }
@@ -94,9 +104,14 @@ void print_dry_run(const std::vector<domain::Command>& commands, bool json) {
     nlohmann::json document;
     document["commands"] = nlohmann::json::array();
     for (const auto& command : commands) {
-      document["commands"].push_back(command.argv);
+      std::vector<std::string> argv;
+      argv.reserve(command.argv.size());
+      for (const auto& arg : command.argv) {
+        argv.push_back(clean(arg));
+      }
+      document["commands"].push_back(std::move(argv));
     }
-    std::cout << document.dump(2) << '\n';
+    std::cout << dump_json(document) << '\n';
     return;
   }
   for (const auto& command : commands) {
@@ -111,19 +126,24 @@ void print_devices(const std::vector<domain::Device>& devices,
     document["devices"] = nlohmann::json::array();
     for (const auto& device : devices) {
       nlohmann::json item;
-      item["serial"] = device.serial;
+      item["serial"] = clean(device.serial);
       item["transport"] = std::string(domain::to_string(device.transport));
       item["state"] = std::string(domain::to_string(device.state));
-      item["raw_state"] = device.raw_state;
+      item["raw_state"] = clean(device.raw_state);
       nlohmann::json properties = nlohmann::json::object();
       for (const auto& [key, value] : device.properties) {
-        properties[key] = value;
+        properties[clean(key)] = clean(value);
       }
       item["properties"] = std::move(properties);
       document["devices"].push_back(std::move(item));
     }
-    document["warnings"] = warnings;
-    std::cout << document.dump(2) << '\n';
+    std::vector<std::string> clean_warnings;
+    clean_warnings.reserve(warnings.size());
+    for (const auto& warning : warnings) {
+      clean_warnings.push_back(clean(warning));
+    }
+    document["warnings"] = std::move(clean_warnings);
+    std::cout << dump_json(document) << '\n';
     return;
   }
 

@@ -117,6 +117,7 @@ TEST(DeviceEnumerator, MapsNonZeroExitWithOutputTail) {
                                const platform::ProcessOptions&) {
     platform::ProcessResult result = ok_result();
     result.exit_code = 1;
+    result.stdout_text = "adb: stdout detail\n";
     result.stderr_text = "adb: error: cannot connect to daemon\n";
     return result;
   };
@@ -127,12 +128,17 @@ TEST(DeviceEnumerator, MapsNonZeroExitWithOutputTail) {
   EXPECT_EQ(result.error().code, core::ExitCode::General);
   EXPECT_NE(result.error().message.find("status 1"), std::string::npos);
   EXPECT_NE(result.error().detail.find("cannot connect to daemon"), std::string::npos);
+  EXPECT_NE(result.error().detail.find("stdout detail"), std::string::npos);
 }
 
-TEST(DeviceEnumerator, MapsTimeout) {
+TEST(DeviceEnumerator, MapsTimeoutAndPreservesCapturedOutput) {
   platform::Runner runner = [](const std::vector<std::string>&,
                                const platform::ProcessOptions&) {
-    return process_error(platform::ProcessError::Timeout, "timed out after 10000 ms");
+    platform::ProcessResult result =
+        process_error(platform::ProcessError::Timeout, "timed out after 10000 ms");
+    result.stdout_text = "partial stdout\n";
+    result.stderr_text = "partial stderr\n";
+    return result;
   };
 
   services::DeviceEnumerator enumerator(runner);
@@ -141,6 +147,27 @@ TEST(DeviceEnumerator, MapsTimeout) {
   EXPECT_EQ(result.error().code, core::ExitCode::Timeout);
   EXPECT_NE(result.error().message.find("adb timed out"), std::string::npos);
   EXPECT_NE(result.error().detail.find("10000"), std::string::npos);
+  EXPECT_NE(result.error().detail.find("partial stdout"), std::string::npos);
+  EXPECT_NE(result.error().detail.find("partial stderr"), std::string::npos);
+}
+
+TEST(DeviceEnumerator, MapsCancelledAndPreservesCapturedOutput) {
+  platform::Runner runner = [](const std::vector<std::string>&,
+                               const platform::ProcessOptions&) {
+    platform::ProcessResult result =
+        process_error(platform::ProcessError::Cancelled, "cancelled");
+    result.stdout_text = "cancelled stdout\n";
+    result.stderr_text = "cancelled stderr\n";
+    return result;
+  };
+
+  services::DeviceEnumerator enumerator(runner);
+  auto result = enumerator.enumerate(domain::ToolPaths{}, {});
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, core::ExitCode::Cancelled);
+  EXPECT_NE(result.error().message.find("adb was cancelled"), std::string::npos);
+  EXPECT_NE(result.error().detail.find("cancelled stdout"), std::string::npos);
+  EXPECT_NE(result.error().detail.find("cancelled stderr"), std::string::npos);
 }
 
 TEST(DeviceEnumerator, PropagatesParseErrorAndDoesNotRunFastboot) {

@@ -21,6 +21,19 @@ inline std::string_view trim_ascii(std::string_view text) {
   return text;
 }
 
+// Return at most max_bytes bytes without cutting a UTF-8 sequence. Assumes
+// text is valid UTF-8 (the process layer sanitizes tool output first).
+inline std::string_view truncate_utf8_prefix(std::string_view text, std::size_t max_bytes) {
+  if (text.size() <= max_bytes) {
+    return text;
+  }
+  std::size_t cut = max_bytes;
+  while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
+    --cut;
+  }
+  return text.substr(0, cut);
+}
+
 // Split text into lines. '\n', "\r\n" and lone '\r' all terminate a line.
 inline std::vector<std::string> split_text_lines(std::string_view text) {
   std::vector<std::string> lines;

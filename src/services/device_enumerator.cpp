@@ -2,6 +2,7 @@
 
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "core/error.h"
@@ -11,6 +12,29 @@
 namespace ft::services {
 namespace {
 
+void append_output_tail(std::string& detail, std::string_view label, std::string_view text) {
+  if (text.empty()) {
+    return;
+  }
+  const std::string tail = core::tail_output(text);
+  if (tail.empty()) {
+    return;
+  }
+  if (!detail.empty()) {
+    detail.push_back('\n');
+  }
+  detail += label;
+  detail += ":\n";
+  detail += tail;
+}
+
+std::string error_detail(const platform::ProcessResult& result) {
+  std::string detail = result.detail;
+  append_output_tail(detail, "stdout", result.stdout_text);
+  append_output_tail(detail, "stderr", result.stderr_text);
+  return detail;
+}
+
 core::Result<platform::ProcessResult> run_tool(const platform::Runner& runner,
                                                const std::vector<std::string>& argv,
                                                const platform::ProcessOptions& options,
@@ -18,39 +42,33 @@ core::Result<platform::ProcessResult> run_tool(const platform::Runner& runner,
                                                const std::string& path_option) {
   platform::ProcessResult result = runner(argv, options);
   if (result.error != platform::ProcessError::None) {
+    const std::string detail = error_detail(result);
     switch (result.error) {
       case platform::ProcessError::None:
         break;
       case platform::ProcessError::EmptyArgv:
-        return core::Error{core::ExitCode::Internal, tool + ": command line is empty",
-                           std::move(result.detail)};
+        return core::Error{core::ExitCode::Internal, tool + ": command line is empty", detail};
       case platform::ProcessError::ToolNotFound:
         return core::Error{core::ExitCode::ToolNotFound,
                            tool + " is not available; install platform-tools or pass " +
                                path_option,
-                           std::move(result.detail)};
+                           detail};
       case platform::ProcessError::SpawnFailed:
-        return core::Error{core::ExitCode::General, "failed to start " + tool,
-                           std::move(result.detail)};
+        return core::Error{core::ExitCode::General, "failed to start " + tool, detail};
       case platform::ProcessError::Timeout:
-        return core::Error{core::ExitCode::Timeout, tool + " timed out",
-                           std::move(result.detail)};
+        return core::Error{core::ExitCode::Timeout, tool + " timed out", detail};
       case platform::ProcessError::Cancelled:
-        return core::Error{core::ExitCode::Cancelled, tool + " was cancelled",
-                           std::move(result.detail)};
+        return core::Error{core::ExitCode::Cancelled, tool + " was cancelled", detail};
       case platform::ProcessError::IoError:
       case platform::ProcessError::WaitFailed:
-        return core::Error{core::ExitCode::IoError, tool + " process I/O failed",
-                           std::move(result.detail)};
+        return core::Error{core::ExitCode::IoError, tool + " process I/O failed", detail};
     }
   }
 
   if (result.exit_code != 0) {
-    std::string detail = !result.stderr_text.empty() ? core::tail_output(result.stderr_text)
-                                                     : core::tail_output(result.stdout_text);
     return core::Error{core::ExitCode::General,
                        tool + " exited with status " + std::to_string(result.exit_code),
-                       std::move(detail)};
+                       error_detail(result)};
   }
   return result;
 }
