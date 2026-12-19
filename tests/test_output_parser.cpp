@@ -1,0 +1,231 @@
+#include <gtest/gtest.h>
+
+#include <string>
+
+#include "domain/output_parser.h"
+#include "test_util.h"
+
+using namespace ft::domain;
+using ft::core::ExitCode;
+
+namespace {
+
+std::string getvar_value(const GetvarParseResult& result, const std::string& key) {
+  for (const auto& entry : result.entries) {
+    if (entry.key == key) {
+      return entry.value;
+    }
+  }
+  return "<missing>";
+}
+
+}  // namespace
+
+TEST(DeviceStateTokens, MapsKnownStatesAndCanonicalNames) {
+  EXPECT_EQ(device_state_from_token("device"), DeviceState::AdbDevice);
+  EXPECT_EQ(device_state_from_token("offline"), DeviceState::Offline);
+  EXPECT_EQ(device_state_from_token("unauthorized"), DeviceState::Unauthorized);
+  EXPECT_EQ(device_state_from_token("authorizing"), DeviceState::Authorizing);
+  EXPECT_EQ(device_state_from_token("recovery"), DeviceState::Recovery);
+  EXPECT_EQ(device_state_from_token("sideload"), DeviceState::Sideload);
+  EXPECT_EQ(device_state_from_token("bootloader"), DeviceState::Fastboot);
+  EXPECT_EQ(device_state_from_token("fastboot"), DeviceState::Fastboot);
+  EXPECT_EQ(device_state_from_token("fastbootd"), DeviceState::Fastbootd);
+  EXPECT_EQ(device_state_from_token("host"), DeviceState::Host);
+  EXPECT_EQ(device_state_from_token("mystery"), DeviceState::Unknown);
+
+  EXPECT_EQ(std::string(to_string(DeviceState::AdbDevice)), "device");
+  EXPECT_EQ(std::string(to_string(DeviceState::Unknown)), "unknown");
+  EXPECT_EQ(std::string(to_string(DeviceTransport::Adb)), "adb");
+  EXPECT_EQ(std::string(to_string(DeviceTransport::Fastboot)), "fastboot");
+}
+
+TEST(ParseAdbDevices, ParsesFixtureAndSkipsDaemonMessages) {
+  auto result = parse_adb_devices(read_fixture("adb_devices_l.txt"));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& parsed = result.value();
+  ASSERT_EQ(parsed.devices.size(), 5u);
+  EXPECT_TRUE(parsed.warnings.empty());
+
+  const Device& first = parsed.devices[0];
+  EXPECT_EQ(first.serial, "R58M123456A");
+  EXPECT_EQ(first.state, DeviceState::AdbDevice);
+  EXPECT_EQ(first.raw_state, "device");
+  EXPECT_EQ(first.transport, DeviceTransport::Adb);
+  ASSERT_EQ(first.properties.size(), 4u);
+  EXPECT_EQ(first.properties.at("product"), "dreamlte");
+  EXPECT_EQ(first.properties.at("model"), "SM_G950F");
+  EXPECT_EQ(first.properties.at("device"), "dreamlte");
+  EXPECT_EQ(first.properties.at("transport_id"), "1");
+
+  EXPECT_EQ(parsed.devices[1].serial, "emulator-5554");
+  EXPECT_EQ(parsed.devices[1].state, DeviceState::Offline);
+  EXPECT_EQ(parsed.devices[2].serial, "ZY223ABC");
+  EXPECT_EQ(parsed.devices[2].state, DeviceState::Unauthorized);
+  EXPECT_EQ(parsed.devices[3].serial, "0123456789ABCDEF");
+  EXPECT_EQ(parsed.devices[3].state, DeviceState::Recovery);
+
+  const Device& tcp = parsed.devices[4];
+  EXPECT_EQ(tcp.serial, "192.168.1.5:5555");
+  EXPECT_EQ(tcp.state, DeviceState::AdbDevice);
+  ASSERT_EQ(tcp.properties.size(), 4u);
+  EXPECT_EQ(tcp.properties.at("transport_id"), "7");
+}
+
+TEST(ParseAdbDevices, WarnsOnUnknownStateButKeepsDevice) {
+  auto result = parse_adb_devices(read_fixture("adb_devices_unknown.txt"));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& parsed = result.value();
+  ASSERT_EQ(parsed.devices.size(), 1u);
+  EXPECT_EQ(parsed.devices[0].serial, "BADSERIAL");
+  EXPECT_EQ(parsed.devices[0].state, DeviceState::Unknown);
+  EXPECT_EQ(parsed.devices[0].raw_state, "connecting");
+  ASSERT_EQ(parsed.warnings.size(), 1u);
+  EXPECT_NE(parsed.warnings[0].find("connecting"), std::string::npos);
+  EXPECT_NE(parsed.warnings[0].find("BADSERIAL"), std::string::npos);
+}
+
+TEST(ParseAdbDevices, ParsesNoPermissionsState) {
+  auto result = parse_adb_devices(read_fixture("adb_devices_no_permissions.txt"));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& parsed = result.value();
+  ASSERT_EQ(parsed.devices.size(), 1u);
+  EXPECT_EQ(parsed.devices[0].state, DeviceState::Unknown);
+  EXPECT_EQ(parsed.devices[0].raw_state, "no permissions");
+  EXPECT_TRUE(parsed.devices[0].properties.empty());
+  ASSERT_EQ(parsed.warnings.size(), 1u);
+  EXPECT_NE(parsed.warnings[0].find("no permissions"), std::string::npos);
+}
+
+TEST(ParseAdbDevices, HeaderOnlyIsEmptySuccess) {
+  auto result = parse_adb_devices("List of devices attached\n");
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(result.value().devices.empty());
+  EXPECT_TRUE(result.value().warnings.empty());
+}
+
+TEST(ParseAdbDevices, RejectsEmptyOutput) {
+  auto result = parse_adb_devices("");
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, ExitCode::ParseError);
+  EXPECT_NE(result.error().message.find("List of devices attached"), std::string::npos);
+}
+
+TEST(ParseAdbDevices, RequiresHeaderEvenWhenLineLooksLikeADevice) {
+  auto result = parse_adb_devices("R58M123456A\tdevice\n");
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, ExitCode::ParseError);
+  EXPECT_NE(result.error().detail.find("R58M123456A"), std::string::npos);
+}
+
+TEST(ParseAdbDevices, RejectsMalformedLineWithOutputTail) {
+  auto result = parse_adb_devices("List of devices attached\nONLYONE\n");
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, ExitCode::ParseError);
+  EXPECT_NE(result.error().message.find("line 2"), std::string::npos);
+  EXPECT_NE(result.error().detail.find("ONLYONE"), std::string::npos);
+}
+
+TEST(ParseAdbDevices, RejectsErrorTextWithoutHeader) {
+  auto result = parse_adb_devices("adb: failed to start server\n");
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, ExitCode::ParseError);
+  EXPECT_NE(result.error().detail.find("failed to start server"), std::string::npos);
+}
+
+TEST(ParseFastbootDevices, ParsesFixture) {
+  auto result = parse_fastboot_devices(read_fixture("fastboot_devices_l.txt"));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& parsed = result.value();
+  ASSERT_EQ(parsed.devices.size(), 3u);
+  EXPECT_TRUE(parsed.warnings.empty());
+
+  const Device& first = parsed.devices[0];
+  EXPECT_EQ(first.serial, "R58M123456A");
+  EXPECT_EQ(first.state, DeviceState::Fastboot);
+  EXPECT_EQ(first.raw_state, "fastboot");
+  EXPECT_EQ(first.transport, DeviceTransport::Fastboot);
+
+  const Device& second = parsed.devices[1];
+  EXPECT_EQ(second.serial, "ZY223ABC");
+  ASSERT_EQ(second.properties.size(), 1u);
+  EXPECT_EQ(second.properties.at("usb"), "1-1");
+
+  EXPECT_EQ(parsed.devices[2].serial, "192.168.1.5:5555");
+  EXPECT_EQ(parsed.devices[2].state, DeviceState::Fastboot);
+}
+
+TEST(ParseFastbootDevices, EmptyOutputIsEmptySuccess) {
+  auto result = parse_fastboot_devices("");
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(result.value().devices.empty());
+}
+
+TEST(ParseFastbootDevices, RejectsMissingStateColumn) {
+  auto result = parse_fastboot_devices(read_fixture("fastboot_devices_bad.txt"));
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, ExitCode::ParseError);
+  EXPECT_NE(result.error().message.find("line 1"), std::string::npos);
+  EXPECT_NE(result.error().detail.find("R58M123456A"), std::string::npos);
+}
+
+TEST(ParseFastbootDevices, WarnsOnUnknownState) {
+  auto result = parse_fastboot_devices(read_fixture("fastboot_devices_unknown_state.txt"));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& parsed = result.value();
+  ASSERT_EQ(parsed.devices.size(), 2u);
+  EXPECT_EQ(parsed.devices[1].state, DeviceState::Unknown);
+  EXPECT_EQ(parsed.devices[1].raw_state, "mystery");
+  ASSERT_EQ(parsed.warnings.size(), 1u);
+  EXPECT_NE(parsed.warnings[0].find("mystery"), std::string::npos);
+}
+
+TEST(ParseGetvar, ParsesFixtureAndPreservesColons) {
+  auto result = parse_getvar(read_fixture("getvar.txt"));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& parsed = result.value();
+  ASSERT_EQ(parsed.entries.size(), 6u);
+  EXPECT_TRUE(parsed.warnings.empty());
+  EXPECT_EQ(parsed.entries[0].key, "current-slot");
+  EXPECT_EQ(parsed.entries[0].value, "a");
+  EXPECT_EQ(parsed.entries[1].key, "slot-count");
+  EXPECT_EQ(parsed.entries[1].value, "2");
+  EXPECT_EQ(parsed.entries[2].key, "serialno");
+  EXPECT_EQ(parsed.entries[2].value, "0123456789");
+  EXPECT_EQ(parsed.entries[3].key, "partition-size:boot_a");
+  EXPECT_EQ(parsed.entries[3].value, "0x4000000");
+  EXPECT_EQ(getvar_value(parsed, "product"), "foo:bar");
+  EXPECT_EQ(getvar_value(parsed, "hw-revision"), "");
+}
+
+TEST(ParseGetvar, AcceptsBareKeyValue) {
+  auto result = parse_getvar("current-slot: a\n");
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  ASSERT_EQ(result.value().entries.size(), 1u);
+  EXPECT_EQ(result.value().entries[0].key, "current-slot");
+  EXPECT_EQ(result.value().entries[0].value, "a");
+}
+
+TEST(ParseGetvar, WarnsOnUnrecognizedLine) {
+  auto result = parse_getvar("(bootloader) current-slot: a\nnoise without colon\n");
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  ASSERT_EQ(result.value().entries.size(), 1u);
+  ASSERT_EQ(result.value().warnings.size(), 1u);
+  EXPECT_NE(result.value().warnings[0].find("line 2"), std::string::npos);
+}
+
+TEST(ParseGetvar, FailsWhenThereAreNoEntries) {
+  auto result =
+      parse_getvar("FAILED (remote: 'unknown command')\nFinished. Total time: 0.001s\n");
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, ExitCode::ParseError);
+  EXPECT_NE(result.error().detail.find("FAILED"), std::string::npos);
+}
+
+TEST(ParseGetvar, HandlesCrLfAndBootloaderPrefix) {
+  auto result = parse_getvar("(bootloader) slot-count: 2\r\nFinished. Total time: 0.001s\r\n");
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  ASSERT_EQ(result.value().entries.size(), 1u);
+  EXPECT_EQ(result.value().entries[0].key, "slot-count");
+  EXPECT_EQ(result.value().entries[0].value, "2");
+}

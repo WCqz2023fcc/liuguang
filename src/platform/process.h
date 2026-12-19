@@ -48,6 +48,10 @@ struct LineEvent {
 
 using LineCallback = std::function<void(const LineEvent&)>;
 
+// Injectable runner used by services and tests in place of calling run()
+// directly.
+using Runner = std::function<ProcessResult(const std::vector<std::string>&, const ProcessOptions&)>;
+
 // Split raw bytes into lines on '\n', "\r\n" and lone '\r'.
 std::vector<LineEvent> split_lines(const std::string& data);
 

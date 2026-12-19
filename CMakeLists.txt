@@ -17,8 +17,16 @@ else()
   set(FT_PLATFORM_SOURCES src/platform/process_posix.cpp)
 endif()
 
+# Vendored single-header nlohmann/json v3.11.3 (MIT, see third_party/).
+add_library(ft_json INTERFACE)
+target_include_directories(ft_json INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+
 add_library(ft_core STATIC
   src/core/version.cpp
+  src/domain/device.cpp
+  src/domain/command.cpp
+  src/domain/output_parser.cpp
+  src/services/device_enumerator.cpp
   ${FT_PLATFORM_SOURCES}
 )
 target_include_directories(ft_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -37,8 +45,12 @@ if(NOT CLI11_FOUND)
   FetchContent_MakeAvailable(CLI11)
 endif()
 
-add_executable(ft src/cli/main.cpp)
-target_link_libraries(ft PRIVATE ft_core CLI11::CLI11)
+add_executable(ft
+  src/cli/main.cpp
+  src/cli/devices_command.cpp
+  src/cli/output.cpp
+)
+target_link_libraries(ft PRIVATE ft_core CLI11::CLI11 ft_json)
 target_compile_options(ft PRIVATE ${FT_WARNINGS})
 
 if(FT_BUILD_TESTS)

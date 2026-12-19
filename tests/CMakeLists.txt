@@ -10,9 +10,18 @@ FetchContent_MakeAvailable(googletest)
 add_executable(ft_tests
   test_version.cpp
   test_process.cpp
+  test_output_parser.cpp
+  test_command_builder.cpp
+  test_device_enumerator.cpp
+  test_cli.cpp
 )
-target_link_libraries(ft_tests PRIVATE ft_core GTest::gtest_main)
+target_link_libraries(ft_tests PRIVATE ft_core ft_json GTest::gtest_main)
+target_compile_definitions(ft_tests PRIVATE
+  FT_BINARY="$<TARGET_FILE:ft>"
+  FT_TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+)
 target_compile_options(ft_tests PRIVATE ${FT_WARNINGS})
+add_dependencies(ft_tests ft)
 
 include(GoogleTest)
 gtest_discover_tests(ft_tests)

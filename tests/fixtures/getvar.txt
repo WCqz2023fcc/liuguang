@@ -1,0 +1,7 @@
+(bootloader) current-slot: a
+(bootloader) slot-count: 2
+(bootloader) serialno: 0123456789
+(bootloader) partition-size:boot_a: 0x4000000
+(bootloader) product: foo:bar
+(bootloader) hw-revision:
+Finished. Total time: 0.001s
