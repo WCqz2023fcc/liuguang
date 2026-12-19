@@ -4,13 +4,16 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
 
 #include "nlohmann/json.hpp"
+#include "core/sha256.h"
 #include "platform/process.h"
+#include "services/backup_service.h"
 #include "test_util.h"
 
 using namespace ft;
@@ -58,6 +61,13 @@ class FakeTools {
     }
     body += "FT_CLI_EOF\n";
     return write_script(name, body);
+  }
+
+  std::filesystem::path write_file(const std::string& name, const std::string& contents) const {
+    const std::filesystem::path path = dir_ / name;
+    std::ofstream out(path, std::ios::binary);
+    out << contents;
+    return path;
   }
 
  private:
@@ -117,6 +127,82 @@ std::filesystem::path write_fastboot_getvar_tool(const FakeTools& tools,
   body += "  *) exit 2 ;;\n";
   body += "esac\n";
   return tools.write_script("fastboot", body);
+}
+
+// Fastboot fake that records flash/erase invocations in marker. The marker is
+// intentionally outside the script body so tests can prove that a refused or
+// dry-run operation never reached the write branch.
+std::filesystem::path write_fastboot_operation_tool(const FakeTools& tools,
+                                                    const std::string& devices_output,
+                                                    const std::filesystem::path& marker,
+                                                    int operation_exit_code = 0,
+                                                    const std::string& operation_stdout =
+                                                        "Finished. Total time: 0.001s\n",
+                                                    const std::string& operation_stderr = {}) {
+  std::string body = "case \" $* \" in\n";
+  body += "  *\" devices -l \"*)\n";
+  body += "    cat <<'FT_DEV_EOF'\n" + ensure_newline(devices_output) + "FT_DEV_EOF\n";
+  body += "    ;;\n";
+  body += "  *\" flash \"*|*\" erase \"*)\n";
+  body += "    printf '%s\\n' \"$*\" >> \"" + marker.string() + "\"\n";
+  if (!operation_stdout.empty()) {
+    body += "    cat <<'FT_OUT_EOF'\n" + ensure_newline(operation_stdout) + "FT_OUT_EOF\n";
+  }
+  if (!operation_stderr.empty()) {
+    body += "    cat >&2 <<'FT_ERR_EOF'\n" + ensure_newline(operation_stderr) + "FT_ERR_EOF\n";
+  }
+  body += "    exit " + std::to_string(operation_exit_code) + "\n";
+  body += "    ;;\n";
+  body += "  *) exit 2 ;;\n";
+  body += "esac\n";
+  return tools.write_script("fastboot", body);
+}
+
+std::string read_text_file(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// Fastboot fake for backup: answers devices, writes fetch output to the last
+// argv (the image path), and reports a partition-size through getvar.
+std::filesystem::path write_fastboot_backup_tool(const FakeTools& tools,
+                                                 const std::string& devices_output,
+                                                 const std::string& fetch_content,
+                                                 const std::string& partition_size) {
+  std::string body = "case \" $* \" in\n";
+  body += "  *\" devices -l \"*)\n";
+  body += "    cat <<'FT_DEV_EOF'\n" + ensure_newline(devices_output) + "FT_DEV_EOF\n";
+  body += "    ;;\n";
+  body += "  *\" fetch \"*)\n";
+  body += "    last=\"\"\n";
+  body += "    for arg in \"$@\"; do last=\"$arg\"; done\n";
+  body += "    cat > \"$last\" <<'FT_FETCH_EOF'\n" + ensure_newline(fetch_content) +
+          "FT_FETCH_EOF\n";
+  body += "    echo 'Finished. Total time: 0.001s'\n";
+  body += "    ;;\n";
+  body += "  *\" getvar \"*)\n";
+  body += "    printf '(bootloader) partition-size:logo: %s\\n"
+          "Finished. Total time: 0.001s\\n' '" +
+          partition_size + "'\n";
+  body += "    ;;\n";
+  body += "  *) exit 2 ;;\n";
+  body += "esac\n";
+  return tools.write_script("fastboot", body);
+}
+
+std::filesystem::path write_backup_fixture(const FakeTools& tools, const std::string& name,
+                                           const std::string& content,
+                                           const std::string& partition = "logo",
+                                           const std::string& serial = "SOURCE") {
+  const auto image = tools.write_file(name, content);
+  const auto manifest = services::backup_manifest_path(image);
+  std::ofstream out(manifest, std::ios::binary);
+  out << "format=ft-backup-v1\n";
+  out << "partition=" << partition << "\n";
+  out << "serial=" << serial << "\n";
+  out << "size=" << content.size() << "\n";
+  out << "sha256=" << core::sha256_hex(content) << "\n";
+  return image;
 }
 
 }  // namespace
@@ -815,4 +901,288 @@ TEST(CliBasics, JsonWithoutSubcommandReturnsUsageError) {
   EXPECT_TRUE(result.stderr_text.empty());
   const auto document = nlohmann::json::parse(result.stdout_text);
   EXPECT_EQ(json_string(document["error"]["code_name"]), "Usage");
+}
+
+TEST(CliFlash, DryRunPrintsCommandAndRiskWithoutProcesses) {
+  FakeTools tools;
+  const auto image = tools.write_file("dummy.img", "dummy image\n");
+  const auto result =
+      run_ft({"flash", "logo", image.string(), "--serial", "SERIAL", "--dry-run", "--json",
+              "--adb-path", "/nonexistent/ft-adb", "--fastboot-path",
+              "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  EXPECT_TRUE(result.stderr_text.empty());
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  ASSERT_EQ(document["commands"].size(), 1u);
+  EXPECT_EQ(json_string(document["commands"][0][3]), "flash");
+  EXPECT_EQ(json_string(document["commands"][0][4]), "logo");
+  EXPECT_EQ(json_string(document["commands"][0][5]), image.string());
+  ASSERT_EQ(document["risks"].size(), 1u);
+  EXPECT_NE(document["risks"][0].get<std::string>().find("brick"), std::string::npos);
+}
+
+TEST(CliFlash, UnconfirmedRefusesBeforeAnyToolProcess) {
+  FakeTools tools;
+  const auto image = tools.write_file("dummy.img", "dummy image\n");
+  const auto marker = tools.dir() / "write.marker";
+
+  const auto json_result =
+      run_ft({"flash", "logo", image.string(), "--serial", "SERIAL", "--json",
+              "--adb-path", "/nonexistent/ft-adb", "--fastboot-path",
+              "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(json_result.error, platform::ProcessError::None);
+  EXPECT_EQ(json_result.exit_code, 10);
+  EXPECT_TRUE(json_result.stderr_text.empty());
+  const auto document = nlohmann::json::parse(json_result.stdout_text);
+  EXPECT_EQ(json_string(document["error"]["code_name"]), "SafetyRefused");
+  EXPECT_TRUE(json_context_contains(document, "risk:"));
+  EXPECT_FALSE(std::filesystem::exists(marker));
+
+  const auto human_result =
+      run_ft({"flash", "logo", image.string(), "--serial", "SERIAL",
+              "--adb-path", "/nonexistent/ft-adb", "--fastboot-path",
+              "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(human_result.error, platform::ProcessError::None);
+  EXPECT_EQ(human_result.exit_code, 10);
+  EXPECT_NE(human_result.stderr_text.find("risk:"), std::string::npos);
+  EXPECT_NE(human_result.stderr_text.find("--yes-i-know"), std::string::npos);
+}
+
+TEST(CliFlash, ConfirmedFlashRunsFakeFastboot) {
+  FakeTools tools;
+  const auto image = tools.write_file("dummy.img", "dummy image\n");
+  const auto marker = tools.dir() / "flash.marker";
+  const auto adb = tools.write_tool("adb", "List of devices attached\n");
+  const auto fastboot =
+      write_fastboot_operation_tool(tools, "SERIAL\tfastboot\n", marker);
+
+  const auto result =
+      run_ft({"flash", "logo", image.string(), "--yes-i-know", "--json", "--adb-path",
+              adb.string(), "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  EXPECT_TRUE(result.stderr_text.empty());
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_EQ(json_string(document["operation"]), "flash");
+  EXPECT_EQ(json_string(document["serial"]), "SERIAL");
+  EXPECT_EQ(json_string(document["partition"]), "logo");
+  EXPECT_EQ(document["image_size"].get<std::uintmax_t>(), 12u);
+  EXPECT_EQ(json_string(document["image_sha256"]),
+            "d1d1d90a3e8b113bbc2d11535188d891cd35b4291b66b0d81287657594a0240b");
+  EXPECT_TRUE(document["completed"].get<bool>());
+
+  const std::string marker_text = read_text_file(marker);
+  EXPECT_NE(marker_text.find("flash logo " + image.string()), std::string::npos);
+  EXPECT_NE(marker_text.find("-s SERIAL"), std::string::npos);
+}
+
+TEST(CliFlash, WrongStateAndMultipleDevicesDoNotReachFlash) {
+  {
+    FakeTools tools;
+    const auto image = tools.write_file("dummy.img", "dummy image\n");
+    const auto marker = tools.dir() / "flash.marker";
+    const auto adb = tools.write_tool("adb", "List of devices attached\nSERIAL\tdevice\n");
+    const auto fastboot = write_fastboot_operation_tool(tools, "", marker);
+
+    const auto result =
+        run_ft({"flash", "logo", image.string(), "--yes-i-know", "--json", "--adb-path",
+                adb.string(), "--fastboot-path", fastboot.string()});
+    ASSERT_EQ(result.error, platform::ProcessError::None);
+    EXPECT_EQ(result.exit_code, 7);
+    EXPECT_FALSE(std::filesystem::exists(marker));
+    const auto document = nlohmann::json::parse(result.stdout_text);
+    EXPECT_EQ(json_string(document["error"]["code_name"]), "WrongDeviceState");
+  }
+  {
+    FakeTools tools;
+    const auto image = tools.write_file("dummy.img", "dummy image\n");
+    const auto marker = tools.dir() / "flash.marker";
+    const auto adb =
+        tools.write_tool("adb", "List of devices attached\nA\tdevice\nB\tdevice\n");
+    const auto fastboot = write_fastboot_operation_tool(tools, "", marker);
+
+    const auto result =
+        run_ft({"flash", "logo", image.string(), "--yes-i-know", "--json", "--adb-path",
+                adb.string(), "--fastboot-path", fastboot.string()});
+    ASSERT_EQ(result.error, platform::ProcessError::None);
+    EXPECT_EQ(result.exit_code, 5);
+    EXPECT_FALSE(std::filesystem::exists(marker));
+  }
+}
+
+TEST(CliFlash, MissingImageFailsBeforeTools) {
+  const auto result =
+      run_ft({"flash", "logo", "/nonexistent/ft-image.img", "--yes-i-know", "--json",
+              "--adb-path", "/nonexistent/ft-adb", "--fastboot-path",
+              "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 11);
+  EXPECT_TRUE(result.stderr_text.empty());
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_EQ(json_string(document["error"]["code_name"]), "IoError");
+}
+
+TEST(CliBackup, DryRunPrintsFetchWithoutWriting) {
+  FakeTools tools;
+  const auto output = tools.dir() / "logo.img";
+  const auto result =
+      run_ft({"backup", "logo", output.string(), "--serial", "SERIAL", "--dry-run", "--json",
+              "--adb-path", "/nonexistent/ft-adb", "--fastboot-path",
+              "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  ASSERT_EQ(document["commands"].size(), 1u);
+  EXPECT_EQ(json_string(document["commands"][0][3]), "fetch");
+  EXPECT_EQ(json_string(document["commands"][0][4]), "logo");
+  EXPECT_EQ(json_string(document["commands"][0][5]), output.string());
+  EXPECT_FALSE(std::filesystem::exists(output));
+}
+
+TEST(CliBackup, BackupRefusesExistingOutput) {
+  FakeTools tools;
+  const auto output = tools.write_file("logo.img", "existing backup\n");
+  const auto result =
+      run_ft({"backup", "logo", output.string(), "--json", "--adb-path", "/nonexistent/ft-adb",
+              "--fastboot-path", "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 11);
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_EQ(json_string(document["error"]["code_name"]), "IoError");
+  EXPECT_NE(document["error"]["message"].get<std::string>().find("already exists"),
+            std::string::npos);
+}
+
+TEST(CliBackup, BackupAndVerifyRoundTrip) {
+  const std::string content = "dummy image\n";
+  FakeTools tools;
+  const auto output = tools.dir() / "logo.img";
+  const auto adb = tools.write_tool("adb", "List of devices attached\n");
+  const auto fastboot =
+      write_fastboot_backup_tool(tools, "SERIAL\tfastboot\n", content, "12");
+
+  const auto backed_up =
+      run_ft({"backup", "logo", output.string(), "--json", "--adb-path", adb.string(),
+              "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(backed_up.error, platform::ProcessError::None);
+  ASSERT_EQ(backed_up.exit_code, 0) << backed_up.stderr_text;
+  const auto backup_document = nlohmann::json::parse(backed_up.stdout_text);
+  EXPECT_EQ(json_string(backup_document["operation"]), "backup");
+  EXPECT_EQ(json_string(backup_document["serial"]), "SERIAL");
+  EXPECT_EQ(json_string(backup_document["partition"]), "logo");
+  EXPECT_EQ(backup_document["image_size"].get<std::uintmax_t>(), 12u);
+  EXPECT_EQ(read_text_file(output), content);
+  EXPECT_TRUE(std::filesystem::exists(services::backup_manifest_path(output)));
+
+  const auto verified =
+      run_ft({"verify", output.string(), "--json"});
+  ASSERT_EQ(verified.error, platform::ProcessError::None);
+  ASSERT_EQ(verified.exit_code, 0) << verified.stderr_text;
+  const auto verify_document = nlohmann::json::parse(verified.stdout_text);
+  EXPECT_TRUE(verify_document["valid"].get<bool>());
+  EXPECT_EQ(json_string(verify_document["serial"]), "SERIAL");
+  EXPECT_EQ(json_string(verify_document["partition"]), "logo");
+}
+
+TEST(CliRestore, DryRunAndUnconfirmedVerifyManifestWithoutProcesses) {
+  FakeTools tools;
+  const auto image = write_backup_fixture(tools, "logo.img", "dummy image\n");
+
+  const auto dry_run =
+      run_ft({"restore", image.string(), "--serial", "SERIAL", "--dry-run", "--json",
+              "--adb-path", "/nonexistent/ft-adb", "--fastboot-path",
+              "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(dry_run.error, platform::ProcessError::None);
+  ASSERT_EQ(dry_run.exit_code, 0) << dry_run.stderr_text;
+  const auto dry_document = nlohmann::json::parse(dry_run.stdout_text);
+  ASSERT_EQ(dry_document["commands"].size(), 1u);
+  EXPECT_EQ(json_string(dry_document["commands"][0][3]), "flash");
+  EXPECT_EQ(json_string(dry_document["commands"][0][4]), "logo");
+  EXPECT_EQ(json_string(dry_document["commands"][0][5]), image.string());
+  ASSERT_EQ(dry_document["risks"].size(), 1u);
+
+  const auto refused =
+      run_ft({"restore", image.string(), "--json", "--adb-path", "/nonexistent/ft-adb",
+              "--fastboot-path", "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(refused.error, platform::ProcessError::None);
+  EXPECT_EQ(refused.exit_code, 10);
+  EXPECT_TRUE(refused.stderr_text.empty());
+  const auto refused_document = nlohmann::json::parse(refused.stdout_text);
+  EXPECT_EQ(json_string(refused_document["error"]["code_name"]), "SafetyRefused");
+  EXPECT_TRUE(json_context_contains(refused_document, "backup source serial: SOURCE"));
+}
+
+TEST(CliRestore, ConfirmedRestoreRunsFakeFastboot) {
+  FakeTools tools;
+  const auto image = write_backup_fixture(tools, "logo.img", "dummy image\n");
+  const auto marker = tools.dir() / "restore.marker";
+  const auto adb = tools.write_tool("adb", "List of devices attached\n");
+  const auto fastboot =
+      write_fastboot_operation_tool(tools, "SERIAL\tfastboot\n", marker);
+
+  const auto result =
+      run_ft({"restore", image.string(), "--yes-i-know", "--json", "--adb-path", adb.string(),
+              "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_EQ(json_string(document["operation"]), "restore");
+  EXPECT_EQ(json_string(document["serial"]), "SERIAL");
+  EXPECT_EQ(json_string(document["partition"]), "logo");
+  EXPECT_NE(read_text_file(marker).find("flash logo " + image.string()), std::string::npos);
+}
+
+TEST(CliRestore, CorruptBackupFailsBeforeTools) {
+  FakeTools tools;
+  const auto image = write_backup_fixture(tools, "logo.img", "dummy image\n");
+  {
+    std::ofstream out(image, std::ios::binary);
+    out << "corrupted image\n";
+  }
+  const auto result =
+      run_ft({"restore", image.string(), "--yes-i-know", "--json", "--adb-path",
+              "/nonexistent/ft-adb", "--fastboot-path", "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 11);
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_EQ(json_string(document["error"]["code_name"]), "IoError");
+}
+
+TEST(CliErase, DryRunUnconfirmedAndConfirmed) {
+  FakeTools tools;
+  const auto marker = tools.dir() / "erase.marker";
+  const auto adb = tools.write_tool("adb", "List of devices attached\n");
+  const auto fastboot =
+      write_fastboot_operation_tool(tools, "SERIAL\tfastboot\n", marker);
+
+  const auto dry_run =
+      run_ft({"erase", "logo", "--serial", "SERIAL", "--dry-run", "--json",
+              "--adb-path", "/nonexistent/ft-adb", "--fastboot-path",
+              "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(dry_run.error, platform::ProcessError::None);
+  ASSERT_EQ(dry_run.exit_code, 0) << dry_run.stderr_text;
+  const auto dry_document = nlohmann::json::parse(dry_run.stdout_text);
+  ASSERT_EQ(dry_document["commands"].size(), 1u);
+  EXPECT_EQ(json_string(dry_document["commands"][0][3]), "erase");
+  ASSERT_EQ(dry_document["risks"].size(), 1u);
+  EXPECT_FALSE(std::filesystem::exists(marker));
+
+  const auto refused =
+      run_ft({"erase", "logo", "--serial", "SERIAL", "--json", "--adb-path",
+              "/nonexistent/ft-adb", "--fastboot-path", "/nonexistent/ft-fastboot"});
+  ASSERT_EQ(refused.error, platform::ProcessError::None);
+  EXPECT_EQ(refused.exit_code, 10);
+  EXPECT_FALSE(std::filesystem::exists(marker));
+
+  const auto confirmed =
+      run_ft({"erase", "logo", "--yes-i-know", "--json", "--adb-path", adb.string(),
+              "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(confirmed.error, platform::ProcessError::None);
+  ASSERT_EQ(confirmed.exit_code, 0) << confirmed.stderr_text;
+  const auto document = nlohmann::json::parse(confirmed.stdout_text);
+  EXPECT_EQ(json_string(document["operation"]), "erase");
+  EXPECT_EQ(json_string(document["serial"]), "SERIAL");
+  EXPECT_EQ(json_string(document["partition"]), "logo");
+  EXPECT_NE(read_text_file(marker).find("erase logo"), std::string::npos);
 }

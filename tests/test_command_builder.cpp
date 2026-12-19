@@ -115,6 +115,22 @@ TEST(FastbootCommandBuilder, BuildsGetvarAndAllowsColonInVariable) {
   EXPECT_FALSE(result.value().has_risk());
 }
 
+TEST(FastbootCommandBuilder, BuildsFetchWithoutRiskNote) {
+  FastbootCommandBuilder builder;
+  builder.serial("S1");
+
+  auto result = builder.fetch("boot_a", "/tmp/boot_a.img");
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const std::vector<std::string> expected{"fastboot", "-s", "S1", "fetch", "boot_a",
+                                          "/tmp/boot_a.img"};
+  EXPECT_EQ(result.value().argv, expected);
+  EXPECT_FALSE(result.value().has_risk());
+
+  auto empty_output = builder.fetch("boot_a", std::filesystem::path{});
+  ASSERT_FALSE(empty_output.ok());
+  EXPECT_EQ(empty_output.error().code, ErrorCode::Usage);
+}
+
 TEST(FastbootCommandBuilder, RejectsEmptyOrWhitespaceGetvarVariable) {
   FastbootCommandBuilder builder;
 

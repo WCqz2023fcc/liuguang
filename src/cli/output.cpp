@@ -103,6 +103,9 @@ void print_version(bool json) {
 }
 
 void print_dry_run(const std::vector<domain::Command>& commands, bool json) {
+  const bool has_risk =
+      std::any_of(commands.begin(), commands.end(),
+                  [](const domain::Command& command) { return !command.risk_note.empty(); });
   if (json) {
     nlohmann::json document;
     document["commands"] = nlohmann::json::array();
@@ -114,12 +117,99 @@ void print_dry_run(const std::vector<domain::Command>& commands, bool json) {
       }
       document["commands"].push_back(std::move(argv));
     }
+    if (has_risk) {
+      document["risks"] = nlohmann::json::array();
+      for (const auto& command : commands) {
+        document["risks"].push_back(clean(command.risk_note));
+      }
+    }
     std::cout << dump_json(document) << '\n';
     return;
   }
   for (const auto& command : commands) {
     std::cout << core::format_argv(command.argv) << '\n';
   }
+  for (const auto& command : commands) {
+    if (!command.risk_note.empty()) {
+      std::cerr << "ft: risk: " << clean(command.risk_note) << '\n';
+    }
+  }
+}
+
+void print_operation_result(const OperationOutput& result, bool json) {
+  if (json) {
+    nlohmann::json document;
+    document["operation"] = clean(result.operation);
+    document["serial"] = clean(result.serial);
+    document["partition"] = clean(result.partition);
+    document["image"] = clean(result.image);
+    if (result.image_size.has_value()) {
+      document["image_size"] = *result.image_size;
+    } else {
+      document["image_size"] = nullptr;
+    }
+    document["image_sha256"] = clean(result.image_sha256);
+    document["risk"] = clean(result.risk_note);
+    document["completed"] = true;
+    std::cout << dump_json(document) << '\n';
+    return;
+  }
+
+  if (result.operation == "flash") {
+    std::cout << "flashed '" << clean(result.image) << "' to partition '"
+              << clean(result.partition) << "' on device '" << clean(result.serial) << "'\n";
+    return;
+  }
+  if (result.operation == "erase") {
+    std::cout << "erased partition '" << clean(result.partition) << "' on device '"
+              << clean(result.serial) << "'\n";
+    return;
+  }
+  if (result.operation == "restore") {
+    std::cout << "restored backup '" << clean(result.image) << "' to partition '"
+              << clean(result.partition) << "' on device '" << clean(result.serial) << "'\n";
+    return;
+  }
+  std::cout << "'" << clean(result.operation) << "' completed on device '"
+            << clean(result.serial) << "'\n";
+}
+
+void print_backup_result(const BackupOutput& result, bool json) {
+  if (json) {
+    nlohmann::json document;
+    document["operation"] = "backup";
+    document["serial"] = clean(result.serial);
+    document["partition"] = clean(result.partition);
+    document["image"] = clean(result.image);
+    document["manifest"] = clean(result.manifest);
+    document["image_size"] = result.image_size;
+    document["image_sha256"] = clean(result.image_sha256);
+    document["completed"] = true;
+    std::cout << dump_json(document) << '\n';
+    return;
+  }
+  std::cout << "backed up partition '" << clean(result.partition) << "' from device '"
+            << clean(result.serial) << "' to '" << clean(result.image) << "' ("
+            << result.image_size << " bytes, sha256 " << clean(result.image_sha256) << ")\n";
+  std::cout << "manifest: " << clean(result.manifest) << '\n';
+}
+
+void print_verify_result(const VerifyOutput& result, bool json) {
+  if (json) {
+    nlohmann::json document;
+    document["valid"] = true;
+    document["image"] = clean(result.image);
+    document["manifest"] = clean(result.manifest);
+    document["partition"] = clean(result.partition);
+    document["serial"] = clean(result.serial);
+    document["image_size"] = result.image_size;
+    document["image_sha256"] = clean(result.image_sha256);
+    std::cout << dump_json(document) << '\n';
+    return;
+  }
+  std::cout << "backup is valid: '" << clean(result.image) << "' (partition '"
+            << clean(result.partition) << "', serial '" << clean(result.serial) << "', "
+            << result.image_size << " bytes, sha256 " << clean(result.image_sha256) << ")\n";
 }
 
 void print_devices(const std::vector<domain::Device>& devices,

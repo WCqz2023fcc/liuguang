@@ -9,9 +9,12 @@
 #include <string_view>
 #include <utility>
 
+#include "cli/backup_command.h"
 #include "cli/devices_command.h"
+#include "cli/flash_command.h"
 #include "cli/getvar_command.h"
 #include "cli/output.h"
+#include "cli/restore_command.h"
 #include "cli/wait_command.h"
 #include "core/error.h"
 #include "domain/device.h"
@@ -110,6 +113,49 @@ int main(int argc, char** argv) {
   getvar_cmd->footer(kGlobalFooter);
   getvar_cmd->add_option("variable", getvar_variable, "Variable name, or 'all'")->required();
 
+  std::string flash_partition;
+  std::string flash_image;
+  bool flash_yes_i_know = false;
+  auto* flash_cmd = app.add_subcommand("flash", "Flash an image to a fastboot partition");
+  flash_cmd->fallthrough(true);
+  flash_cmd->footer(kGlobalFooter);
+  flash_cmd->add_option("partition", flash_partition, "Target partition")->required();
+  flash_cmd->add_option("image", flash_image, "Image file")->required();
+  flash_cmd->add_flag("--yes-i-know", flash_yes_i_know,
+                      "Confirm the risk note and allow the write operation");
+
+  std::string erase_partition;
+  bool erase_yes_i_know = false;
+  auto* erase_cmd = app.add_subcommand("erase", "Erase a fastboot partition");
+  erase_cmd->fallthrough(true);
+  erase_cmd->footer(kGlobalFooter);
+  erase_cmd->add_option("partition", erase_partition, "Target partition")->required();
+  erase_cmd->add_flag("--yes-i-know", erase_yes_i_know,
+                      "Confirm the risk note and allow the write operation");
+
+  std::string backup_partition;
+  std::string backup_output;
+  auto* backup_cmd = app.add_subcommand("backup", "Back up a fastboot partition to a local image");
+  backup_cmd->fallthrough(true);
+  backup_cmd->footer(kGlobalFooter);
+  backup_cmd->add_option("partition", backup_partition, "Partition to fetch")->required();
+  backup_cmd->add_option("output", backup_output, "Local output image path")->required();
+
+  std::string verify_image;
+  auto* verify_cmd = app.add_subcommand("verify", "Verify a local ft backup image");
+  verify_cmd->fallthrough(true);
+  verify_cmd->footer(kGlobalFooter);
+  verify_cmd->add_option("image", verify_image, "Backup image path")->required();
+
+  std::string restore_image;
+  bool restore_yes_i_know = false;
+  auto* restore_cmd = app.add_subcommand("restore", "Restore a verified ft backup image");
+  restore_cmd->fallthrough(true);
+  restore_cmd->footer(kGlobalFooter);
+  restore_cmd->add_option("image", restore_image, "Backup image path")->required();
+  restore_cmd->add_flag("--yes-i-know", restore_yes_i_know,
+                        "Confirm the risk note and allow the write operation");
+
   if (argc == 1) {
     std::cout << app.help();
     return 2;
@@ -206,6 +252,62 @@ int main(int argc, char** argv) {
       options.json = json;
       options.dry_run = dry_run;
       return ft::cli::run_getvar(options);
+    }
+
+    if (flash_cmd->parsed()) {
+      ft::cli::FlashCommandOptions options;
+      options.tools.adb = adb_path;
+      options.tools.fastboot = fastboot_path;
+      options.serial = selected_serial;
+      options.partition = flash_partition;
+      options.image = flash_image;
+      options.json = json;
+      options.dry_run = dry_run;
+      options.yes_i_know = flash_yes_i_know;
+      return ft::cli::run_flash(options);
+    }
+
+    if (erase_cmd->parsed()) {
+      ft::cli::EraseCommandOptions options;
+      options.tools.adb = adb_path;
+      options.tools.fastboot = fastboot_path;
+      options.serial = selected_serial;
+      options.partition = erase_partition;
+      options.json = json;
+      options.dry_run = dry_run;
+      options.yes_i_know = erase_yes_i_know;
+      return ft::cli::run_erase(options);
+    }
+
+    if (backup_cmd->parsed()) {
+      ft::cli::BackupCommandOptions options;
+      options.tools.adb = adb_path;
+      options.tools.fastboot = fastboot_path;
+      options.serial = selected_serial;
+      options.partition = backup_partition;
+      options.output = backup_output;
+      options.json = json;
+      options.dry_run = dry_run;
+      return ft::cli::run_backup(options);
+    }
+
+    if (verify_cmd->parsed()) {
+      ft::cli::VerifyCommandOptions options;
+      options.image = verify_image;
+      options.json = json;
+      return ft::cli::run_verify(options);
+    }
+
+    if (restore_cmd->parsed()) {
+      ft::cli::RestoreCommandOptions options;
+      options.tools.adb = adb_path;
+      options.tools.fastboot = fastboot_path;
+      options.serial = selected_serial;
+      options.image = restore_image;
+      options.json = json;
+      options.dry_run = dry_run;
+      options.yes_i_know = restore_yes_i_know;
+      return ft::cli::run_restore(options);
     }
 
     if (json) {

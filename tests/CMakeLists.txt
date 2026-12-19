@@ -12,6 +12,9 @@ add_executable(ft_tests
   test_process.cpp
   test_error.cpp
   test_text.cpp
+  test_sha256.cpp
+  test_flash_service.cpp
+  test_backup_service.cpp
   test_output_parser.cpp
   test_command_builder.cpp
   test_device_state.cpp

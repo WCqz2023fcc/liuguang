@@ -73,6 +73,13 @@ class DeviceService {
       const std::optional<std::string>& serial, const domain::ToolPaths& tools,
       const platform::ProcessOptions& process) const;
 
+  // Selection plus the fastboot/fastbootd state check used by write/read
+  // operations. No device is selected when multiple devices are present
+  // without an explicit serial.
+  [[nodiscard]] core::Result<domain::DeviceGroup> select_fastboot(
+      const std::optional<std::string>& serial, const domain::ToolPaths& tools,
+      const platform::ProcessOptions& process) const;
+
   // Polls until the serial reaches target. On timeout returns a value with
   // reached=false and the last successful observation. Four consecutive
   // observation failures (>3) return the original observation error.

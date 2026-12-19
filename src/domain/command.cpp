@@ -143,6 +143,23 @@ core::Result<Command> FastbootCommandBuilder::getvar(std::string_view variable) 
   return command;
 }
 
+core::Result<Command> FastbootCommandBuilder::fetch(
+    std::string_view partition, const std::filesystem::path& image) const {
+  if (const auto invalid = validate_token(partition, "partition name")) {
+    return *invalid;
+  }
+  if (image.empty()) {
+    return core::Error{core::ErrorCode::Usage, "fetch output path must not be empty",
+                       "provide a local output file"};
+  }
+  Command command;
+  command.argv = base();
+  command.argv.emplace_back("fetch");
+  command.argv.emplace_back(partition);
+  command.argv.push_back(image.string());
+  return command;
+}
+
 core::Result<Command> FastbootCommandBuilder::flash(std::string_view partition,
                                                     const std::filesystem::path& image) const {
   if (const auto invalid = validate_token(partition, "partition name")) {

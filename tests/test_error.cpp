@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/error.h"
+#include "core/result.h"
 
 using ft::core::ErrorCode;
 using ft::core::ExitCode;
@@ -63,6 +64,19 @@ TEST(ErrorCodeMapping, ExitCodeNumbersAreStable) {
   EXPECT_EQ(ft::core::exit_code_value(ExitCode::SafetyRefused), 10);
   EXPECT_EQ(ft::core::exit_code_value(ExitCode::IoError), 11);
   EXPECT_EQ(ft::core::exit_code_value(ExitCode::Internal), 70);
+}
+
+TEST(ResultVoid, DistinguishesSuccessAndError) {
+  ft::core::Result<void> success;
+  EXPECT_TRUE(success.ok());
+  EXPECT_TRUE(static_cast<bool>(success));
+
+  ft::core::Result<void> failure{
+      ft::core::Error{ErrorCode::SafetyRefused, "refused", "confirm first"}};
+  EXPECT_FALSE(failure.ok());
+  EXPECT_FALSE(static_cast<bool>(failure));
+  EXPECT_EQ(failure.error().code, ErrorCode::SafetyRefused);
+  EXPECT_EQ(failure.error().message, "refused");
 }
 
 TEST(ErrorCodeMapping, ErrorCarriesStructuredFields) {

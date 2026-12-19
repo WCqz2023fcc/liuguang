@@ -26,12 +26,15 @@ target_include_directories(ft_json INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/third_p
 add_library(ft_core STATIC
   src/core/version.cpp
   src/core/error.cpp
+  src/core/sha256.cpp
   src/domain/device.cpp
   src/domain/device_state.cpp
   src/domain/command.cpp
   src/domain/output_parser.cpp
   src/services/device_enumerator.cpp
   src/services/device_service.cpp
+  src/services/flash_service.cpp
+  src/services/backup_service.cpp
   src/services/tool_runner.cpp
   ${FT_PLATFORM_SOURCES}
 )
@@ -57,6 +60,10 @@ add_executable(ft
   src/cli/devices_command.cpp
   src/cli/wait_command.cpp
   src/cli/getvar_command.cpp
+  src/cli/flash_command.cpp
+  src/cli/backup_command.cpp
+  src/cli/operation_support.cpp
+  src/cli/restore_command.cpp
   src/cli/output.cpp
 )
 target_link_libraries(ft PRIVATE ft_core CLI11::CLI11 ft_json)

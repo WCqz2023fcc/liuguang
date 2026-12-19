@@ -56,6 +56,9 @@ class FastbootCommandBuilder {
   // mode may be empty (plain reboot), "bootloader", "fastboot" or "recovery".
   [[nodiscard]] Command reboot(std::string_view mode = {}) const;
   [[nodiscard]] core::Result<Command> getvar(std::string_view variable) const;
+  // Read-only partition fetch to a local file (used by backup).
+  [[nodiscard]] core::Result<Command> fetch(std::string_view partition,
+                                            const std::filesystem::path& image) const;
 
   // Validates that the image exists and is a regular file. The returned
   // command always carries a risk note.

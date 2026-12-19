@@ -160,6 +160,16 @@ core::Result<domain::DeviceGroup> DeviceService::select(
   return domain::select_device(listed.value().devices, serial);
 }
 
+core::Result<domain::DeviceGroup> DeviceService::select_fastboot(
+    const std::optional<std::string>& serial, const domain::ToolPaths& tools,
+    const platform::ProcessOptions& process) const {
+  auto listed = list(tools, process);
+  if (!listed.ok()) {
+    return listed.error();
+  }
+  return require_fastboot_device(listed.value().devices, serial);
+}
+
 core::Result<WaitResult> DeviceService::wait_for(const std::string& serial,
                                                  domain::DeviceState target,
                                                  const WaitOptions& options) const {
