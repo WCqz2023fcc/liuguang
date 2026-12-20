@@ -32,12 +32,26 @@
         "FT_BUILD_TESTS": "ON",
         "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer"
       }
+    },
+    {
+      "name": "windows-mingw",
+      "displayName": "Release for Windows x64 (MinGW-w64 cross, Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-mingw",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-w64-x86_64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "FT_BUILD_TESTS": "OFF",
+        "FT_BUILD_WINDOWS_SMOKE": "ON",
+        "CMAKE_EXE_LINKER_FLAGS": "-static"
+      }
     }
   ],
   "buildPresets": [
     { "name": "debug", "configurePreset": "debug" },
     { "name": "release", "configurePreset": "release" },
-    { "name": "asan", "configurePreset": "asan" }
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "windows-mingw", "configurePreset": "windows-mingw" }
   ],
   "testPresets": [
     {

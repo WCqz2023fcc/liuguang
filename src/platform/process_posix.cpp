@@ -1,5 +1,7 @@
 #include "platform/process.h"
 
+#include "platform/process_text.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -22,60 +24,9 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr std::size_t kMaxLineBytes = 1024 * 1024;
 constexpr int kPollSliceMs = 20;
 constexpr int kCancelPollMs = 1000;
 constexpr int kTermGraceMs = 500;
-
-// Incremental line splitter: '\n', "\r\n" and lone '\r' all end a line.
-class LineSplitter {
- public:
-  explicit LineSplitter(std::function<void(LineEvent)> emit) : emit_(std::move(emit)) {}
-
-  void feed(const char* data, std::size_t n) {
-    for (std::size_t i = 0; i < n; ++i) {
-      const char c = data[i];
-      if (pending_cr_) {
-        pending_cr_ = false;
-        if (c == '\n') {
-          emit_line(false);
-          continue;
-        }
-        emit_line(true);
-      }
-      if (c == '\n') {
-        emit_line(false);
-      } else if (c == '\r') {
-        pending_cr_ = true;
-      } else {
-        buf_.push_back(c);
-        if (buf_.size() >= kMaxLineBytes) {
-          emit_line(false);
-        }
-      }
-    }
-  }
-
-  void flush() {
-    if (pending_cr_) {
-      pending_cr_ = false;
-      emit_line(true);
-    }
-    if (!buf_.empty()) {
-      emit_line(false);
-    }
-  }
-
- private:
-  void emit_line(bool trailing_cr) {
-    emit_(LineEvent{std::move(buf_), trailing_cr});
-    buf_.clear();
-  }
-
-  std::string buf_;
-  bool pending_cr_ = false;
-  std::function<void(LineEvent)> emit_;
-};
 
 int decode_exit_status(int status) {
   if (WIFEXITED(status)) {
@@ -85,46 +36,6 @@ int decode_exit_status(int status) {
     return 128 + WTERMSIG(status);
   }
   return -1;
-}
-
-bool valid_utf8_at(const std::string& s, std::size_t i, std::size_t& len) {
-  const auto byte = [&](std::size_t k) { return static_cast<unsigned char>(s[k]); };
-  const unsigned char b0 = byte(i);
-  if (b0 < 0x80) {
-    len = 1;
-    return true;
-  }
-  int need = 0;
-  unsigned int cp = 0;
-  if ((b0 & 0xE0) == 0xC0) {
-    need = 1;
-    cp = b0 & 0x1F;
-  } else if ((b0 & 0xF0) == 0xE0) {
-    need = 2;
-    cp = b0 & 0x0F;
-  } else if ((b0 & 0xF8) == 0xF0) {
-    need = 3;
-    cp = b0 & 0x07;
-  } else {
-    return false;
-  }
-  if (i + static_cast<std::size_t>(need) >= s.size()) {
-    return false;
-  }
-  for (int k = 1; k <= need; ++k) {
-    const unsigned char cb = byte(i + static_cast<std::size_t>(k));
-    if ((cb & 0xC0) != 0x80) {
-      return false;
-    }
-    cp = (cp << 6) | (cb & 0x3F);
-  }
-  if (need == 1 && cp < 0x80) return false;
-  if (need == 2 && cp < 0x800) return false;
-  if (need == 3 && cp < 0x10000) return false;
-  if (cp > 0x10FFFF) return false;
-  if (cp >= 0xD800 && cp <= 0xDFFF) return false;
-  len = static_cast<std::size_t>(need) + 1;
-  return true;
 }
 
 struct Pipe {
@@ -160,7 +71,7 @@ struct ReadSink {
   int fd = -1;
   std::string* capture = nullptr;
   LineCallback* line_cb = nullptr;
-  std::unique_ptr<LineSplitter> splitter;
+  std::unique_ptr<detail::LineSplitter> splitter;
   bool eof = false;
 };
 
@@ -290,7 +201,7 @@ ProcessResult run_impl(const std::vector<std::string>& argv, const ProcessOption
   if (streaming) {
     out_sink.line_cb = const_cast<LineCallback*>(on_stdout);
     if (out_sink.line_cb && *out_sink.line_cb) {
-      out_sink.splitter = std::make_unique<LineSplitter>([&out_sink](LineEvent&& e) {
+      out_sink.splitter = std::make_unique<detail::LineSplitter>([&out_sink](LineEvent&& e) {
         e.line = sanitize_output(e.line);
         (*out_sink.line_cb)(e);
       });
@@ -306,7 +217,7 @@ ProcessResult run_impl(const std::vector<std::string>& argv, const ProcessOption
     if (!merged) {
       err_sink.line_cb = const_cast<LineCallback*>(on_stderr);
       if (err_sink.line_cb && *err_sink.line_cb) {
-        err_sink.splitter = std::make_unique<LineSplitter>([&err_sink](LineEvent&& e) {
+        err_sink.splitter = std::make_unique<detail::LineSplitter>([&err_sink](LineEvent&& e) {
           e.line = sanitize_output(e.line);
           (*err_sink.line_cb)(e);
         });
@@ -482,35 +393,6 @@ ProcessResult run_impl(const std::vector<std::string>& argv, const ProcessOption
 }
 
 }  // namespace
-
-std::vector<LineEvent> split_lines(const std::string& data) {
-  std::vector<LineEvent> out;
-  LineSplitter splitter([&out](LineEvent&& e) { out.push_back(std::move(e)); });
-  splitter.feed(data.data(), data.size());
-  splitter.flush();
-  return out;
-}
-
-std::string sanitize_output(const std::string& data) {
-  static constexpr char kReplacement[] = "\xEF\xBF\xBD";
-  std::string out;
-  out.reserve(data.size());
-  for (std::size_t i = 0; i < data.size();) {
-    if (data[i] == '\0') {
-      ++i;
-      continue;
-    }
-    std::size_t len = 0;
-    if (valid_utf8_at(data, i, len)) {
-      out.append(data, i, len);
-      i += len;
-    } else {
-      out.append(kReplacement, 3);
-      ++i;
-    }
-  }
-  return out;
-}
 
 ProcessResult run(const std::vector<std::string>& argv, const ProcessOptions& opts) {
   return run_impl(argv, opts, nullptr, nullptr);

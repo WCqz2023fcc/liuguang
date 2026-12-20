@@ -7,6 +7,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(FT_BUILD_TESTS "Build tests" ON)
 
+if(WIN32)
+  option(FT_BUILD_WINDOWS_SMOKE "Build Windows-only process and CLI smoke helpers" ON)
+else()
+  option(FT_BUILD_WINDOWS_SMOKE "Build Windows-only process and CLI smoke helpers" OFF)
+endif()
+
 find_package(Threads REQUIRED)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -36,6 +42,7 @@ add_library(ft_core STATIC
   src/services/flash_service.cpp
   src/services/backup_service.cpp
   src/services/tool_runner.cpp
+  src/platform/process_text.cpp
   ${FT_PLATFORM_SOURCES}
 )
 target_include_directories(ft_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -68,6 +75,10 @@ add_executable(ft
 )
 target_link_libraries(ft PRIVATE ft_core CLI11::CLI11 ft_json)
 target_compile_options(ft PRIVATE ${FT_WARNINGS})
+
+if(WIN32 AND FT_BUILD_WINDOWS_SMOKE)
+  add_subdirectory(tests/windows)
+endif()
 
 if(FT_BUILD_TESTS)
   include(CTest)
