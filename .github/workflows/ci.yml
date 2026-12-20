@@ -42,3 +42,20 @@ jobs:
           cmake --build --preset windows-mingw
       - name: Wine CLI and process-layer smoke
         run: ./scripts/wine-smoke.sh
+
+  linux-gui:
+    name: Linux Qt 6 GUI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools and Qt 6
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build qt6-base-dev
+      - name: Build GUI
+        run: |
+          cmake --preset gui
+          cmake --build --preset gui
+      - name: Offscreen GUI smoke
+        run: ./scripts/gui-smoke.sh

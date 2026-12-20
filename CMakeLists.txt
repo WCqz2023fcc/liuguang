@@ -13,6 +13,8 @@ else()
   option(FT_BUILD_WINDOWS_SMOKE "Build Windows-only process and CLI smoke helpers" OFF)
 endif()
 
+option(FT_BUILD_GUI "Build the optional Qt 6 Widgets GUI" OFF)
+
 find_package(Threads REQUIRED)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -77,6 +79,23 @@ add_executable(ft
 )
 target_link_libraries(ft PRIVATE ft_core CLI11::CLI11 ft_json)
 target_compile_options(ft PRIVATE ${FT_WARNINGS})
+
+if(FT_BUILD_GUI)
+  find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent)
+  add_executable(ft_gui
+    src/gui/main.cpp
+    src/gui/main_window.cpp
+    src/gui/main_window.h
+    src/gui/confirm_dialog.cpp
+    src/gui/confirm_dialog.h
+  )
+  set_target_properties(ft_gui PROPERTIES
+    AUTOMOC ON
+    OUTPUT_NAME "ft-gui"
+  )
+  target_link_libraries(ft_gui PRIVATE ft_core Qt6::Widgets Qt6::Concurrent)
+  target_compile_options(ft_gui PRIVATE ${FT_WARNINGS})
+endif()
 
 if(WIN32 AND FT_BUILD_WINDOWS_SMOKE)
   add_subdirectory(tests/windows)

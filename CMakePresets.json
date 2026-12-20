@@ -45,13 +45,25 @@
         "FT_BUILD_WINDOWS_SMOKE": "ON",
         "CMAKE_EXE_LINKER_FLAGS": "-static"
       }
+    },
+    {
+      "name": "gui",
+      "displayName": "Qt 6 Widgets GUI (Debug, Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/gui",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "FT_BUILD_TESTS": "OFF",
+        "FT_BUILD_GUI": "ON"
+      }
     }
   ],
   "buildPresets": [
     { "name": "debug", "configurePreset": "debug" },
     { "name": "release", "configurePreset": "release" },
     { "name": "asan", "configurePreset": "asan" },
-    { "name": "windows-mingw", "configurePreset": "windows-mingw" }
+    { "name": "windows-mingw", "configurePreset": "windows-mingw" },
+    { "name": "gui", "configurePreset": "gui" }
   ],
   "testPresets": [
     {
