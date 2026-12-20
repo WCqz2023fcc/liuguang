@@ -17,7 +17,9 @@
 #include "cli/restore_command.h"
 #include "cli/wait_command.h"
 #include "core/error.h"
+#include "domain/command.h"
 #include "domain/device.h"
+#include "services/tool_locator.h"
 
 namespace {
 
@@ -51,14 +53,17 @@ int main(int argc, char** argv) {
   bool version_flag = false;
   app.add_flag("--version", version_flag, "Print version and exit");
 
-  std::string adb_path = "adb";
-  std::string fastboot_path = "fastboot";
+  std::string adb_path;
+  std::string fastboot_path;
   std::string serial;
   bool json = false;
   bool dry_run = false;
-  app.add_option("--adb-path", adb_path, "Path to the adb executable [default: adb]");
-  app.add_option("--fastboot-path", fastboot_path,
-                 "Path to the fastboot executable [default: fastboot]");
+  CLI::Option* adb_path_option = app.add_option(
+      "--adb-path", adb_path,
+      "Path to the adb executable; overrides project-local, FT_PLATFORM_TOOLS_DIR and PATH lookup");
+  CLI::Option* fastboot_path_option = app.add_option(
+      "--fastboot-path", fastboot_path,
+      "Path to the fastboot executable; overrides project-local, FT_PLATFORM_TOOLS_DIR and PATH lookup");
   CLI::Option* serial_option =
       app.add_option("-s,--serial", serial,
                      "Target device serial; required when more than one device is detected");
@@ -193,6 +198,16 @@ int main(int argc, char** argv) {
       return 0;
     }
 
+    const ft::services::ToolLocator tool_locator = ft::services::ToolLocator::for_host();
+    const std::optional<std::string> adb_path_override =
+        adb_path_option->count() > 0 ? std::optional<std::string>(adb_path) : std::nullopt;
+    const std::optional<std::string> fastboot_path_override =
+        fastboot_path_option->count() > 0 ? std::optional<std::string>(fastboot_path)
+                                          : std::nullopt;
+    ft::domain::ToolPaths tools;
+    tools.adb = tool_locator.resolve("adb", adb_path_override);
+    tools.fastboot = tool_locator.resolve("fastboot", fastboot_path_override);
+
     const std::optional<std::string> selected_serial =
         serial_option->count() > 0 ? std::optional<std::string>(serial) : std::nullopt;
     if (selected_serial && !ft::domain::is_valid_serial(*selected_serial)) {
@@ -202,8 +217,7 @@ int main(int argc, char** argv) {
 
     if (devices_cmd->parsed()) {
       ft::cli::DevicesOptions options;
-      options.tools.adb = adb_path;
-      options.tools.fastboot = fastboot_path;
+      options.tools = tools;
       options.serial = selected_serial;
       options.json = json;
       options.dry_run = dry_run;
@@ -232,8 +246,7 @@ int main(int argc, char** argv) {
           wait_timeout_option->count() > 0 ? wait_timeout_with_unit_ms : wait_timeout_ms;
 
       ft::cli::WaitCommandOptions options;
-      options.tools.adb = adb_path;
-      options.tools.fastboot = fastboot_path;
+      options.tools = tools;
       options.serial = selected_serial;
       options.target = target;
       options.timeout = std::chrono::milliseconds{timeout_ms};
@@ -245,8 +258,7 @@ int main(int argc, char** argv) {
 
     if (getvar_cmd->parsed()) {
       ft::cli::GetvarOptions options;
-      options.tools.adb = adb_path;
-      options.tools.fastboot = fastboot_path;
+      options.tools = tools;
       options.serial = selected_serial;
       options.variable = getvar_variable;
       options.json = json;
@@ -256,8 +268,7 @@ int main(int argc, char** argv) {
 
     if (flash_cmd->parsed()) {
       ft::cli::FlashCommandOptions options;
-      options.tools.adb = adb_path;
-      options.tools.fastboot = fastboot_path;
+      options.tools = tools;
       options.serial = selected_serial;
       options.partition = flash_partition;
       options.image = flash_image;
@@ -269,8 +280,7 @@ int main(int argc, char** argv) {
 
     if (erase_cmd->parsed()) {
       ft::cli::EraseCommandOptions options;
-      options.tools.adb = adb_path;
-      options.tools.fastboot = fastboot_path;
+      options.tools = tools;
       options.serial = selected_serial;
       options.partition = erase_partition;
       options.json = json;
@@ -281,8 +291,7 @@ int main(int argc, char** argv) {
 
     if (backup_cmd->parsed()) {
       ft::cli::BackupCommandOptions options;
-      options.tools.adb = adb_path;
-      options.tools.fastboot = fastboot_path;
+      options.tools = tools;
       options.serial = selected_serial;
       options.partition = backup_partition;
       options.output = backup_output;
@@ -300,8 +309,7 @@ int main(int argc, char** argv) {
 
     if (restore_cmd->parsed()) {
       ft::cli::RestoreCommandOptions options;
-      options.tools.adb = adb_path;
-      options.tools.fastboot = fastboot_path;
+      options.tools = tools;
       options.serial = selected_serial;
       options.image = restore_image;
       options.json = json;

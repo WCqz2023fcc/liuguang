@@ -66,6 +66,18 @@ if ! grep -q '"key": "current-slot"' <<<"${getvar_json}" ||
   exit 1
 fi
 
+if [[ -f "${root}/tools/platform-tools/windows/adb.exe" &&
+      -f "${root}/tools/platform-tools/windows/fastboot.exe" ]]; then
+  project_lookup_json="$("${wine_bin}" ./ft.exe devices --dry-run --json)"
+  if ! grep -q 'platform-tools' <<<"${project_lookup_json}" ||
+     ! grep -q 'adb.exe' <<<"${project_lookup_json}"; then
+    echo "windows smoke: project-local platform-tools were not selected" >&2
+    printf '%s\n' "${project_lookup_json}" >&2
+    exit 1
+  fi
+  echo "==> project-local platform-tools lookup"
+fi
+
 echo "==> ft.exe version/dry-run/devices/getvar"
 "${wine_bin}" ./tests/windows/ft_windows_smoke.exe
 

@@ -21,6 +21,7 @@ add_executable(ft_tests
   test_device_enumerator.cpp
   test_device_service.cpp
   test_cli.cpp
+  test_tool_locator.cpp
 )
 target_link_libraries(ft_tests PRIVATE ft_core ft_json GTest::gtest_main)
 target_compile_definitions(ft_tests PRIVATE

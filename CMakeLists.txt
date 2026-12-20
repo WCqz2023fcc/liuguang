@@ -42,6 +42,8 @@ add_library(ft_core STATIC
   src/services/flash_service.cpp
   src/services/backup_service.cpp
   src/services/tool_runner.cpp
+  src/services/tool_locator.cpp
+  src/platform/host.cpp
   src/platform/process_text.cpp
   ${FT_PLATFORM_SOURCES}
 )
