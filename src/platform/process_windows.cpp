@@ -2,7 +2,8 @@
 
 namespace ft::platform {
 
-// Windows implementation is added by M5; this skeleton keeps the build green.
+// Windows runtime implementation is deferred (POSIX-only release); this
+// skeleton keeps the interface and Windows compilation alive.
 std::vector<LineEvent> split_lines(const std::string& data) {
   std::vector<LineEvent> out;
   std::string cur;
