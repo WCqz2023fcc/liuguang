@@ -1,35 +1,67 @@
-#include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QCoreApplication>
-#include <QObject>
-#include <QString>
+#include <QGuiApplication>
+#include <QImage>
+#include <QQmlApplicationEngine>
+#include <QQuickWindow>
+#include <QRegularExpression>
+#include <QStringList>
 #include <QTimer>
 
 #include <cstdio>
 #include <optional>
 #include <string>
-#include <utility>
 
-#include "domain/command.h"
-#include "gui/main_window.h"
+#include "gui/app_backend.h"
+#include "gui/device_list_model.h"
+#include "gui/window_chrome.h"
 #include "services/tool_locator.h"
 
+namespace {
+
+struct WindowSize {
+  int width = 0;
+  int height = 0;
+};
+
+std::optional<WindowSize> parse_size(const QString& value) {
+  const QStringList parts =
+      value.split(QRegularExpression(QStringLiteral("[xX]")), Qt::SkipEmptyParts);
+  if (parts.size() != 2) {
+    return std::nullopt;
+  }
+  bool width_ok = false;
+  bool height_ok = false;
+  const int width = parts.at(0).toInt(&width_ok);
+  const int height = parts.at(1).toInt(&height_ok);
+  if (!width_ok || !height_ok || width <= 0 || height <= 0) {
+    return std::nullopt;
+  }
+  return WindowSize{width, height};
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
-  QApplication app(argc, argv);
+  QGuiApplication app(argc, argv);
   QCoreApplication::setApplicationName(QStringLiteral("ft-gui"));
   QCoreApplication::setApplicationVersion(QString::fromUtf8(FT_VERSION));
   QCoreApplication::setOrganizationName(QStringLiteral("ft"));
 
   QCommandLineParser parser;
   parser.setApplicationDescription(
-      QStringLiteral("ft — Qt 6 Widgets front-end for the Android flashing core"));
+      QStringLiteral("ft — Qt Quick / QML front-end for the Android flashing core"));
   parser.addHelpOption();
   parser.addVersionOption();
 
   QCommandLineOption smoke_option(
       QStringLiteral("smoke"),
-      QStringLiteral("Refresh devices once, print the log, and exit (for automated smoke tests)."));
+      QStringLiteral("Run refresh, getvar and wait once against the configured tools, print the "
+                     "log to stderr, and exit (for automated smoke tests)."));
+  QCommandLineOption demo_option(
+      QStringLiteral("demo"),
+      QStringLiteral("Show the built-in QML shell data instead of calling ft_core services."));
   QCommandLineOption adb_option(QStringLiteral("adb-path"),
                                 QStringLiteral("Override the adb executable path."),
                                 QStringLiteral("path"));
@@ -38,13 +70,41 @@ int main(int argc, char** argv) {
                                      QStringLiteral("path"));
   QCommandLineOption screenshot_option(
       QStringLiteral("screenshot"),
-      QStringLiteral("Refresh once, save a PNG of the window, and exit (development aid)."),
+      QStringLiteral("Load once, save a PNG of the window, and exit (development aid)."),
       QStringLiteral("path"));
+  QCommandLineOption size_option(QStringLiteral("size"),
+                                 QStringLiteral("Initial window size for screenshots, e.g. 1280x800."),
+                                 QStringLiteral("WxH"));
   parser.addOption(smoke_option);
+  parser.addOption(demo_option);
   parser.addOption(adb_option);
   parser.addOption(fastboot_option);
   parser.addOption(screenshot_option);
+  parser.addOption(size_option);
   parser.process(app);
+
+  const bool smoke = parser.isSet(smoke_option);
+  const bool demo = parser.isSet(demo_option);
+  const QString screenshot_path = parser.value(screenshot_option);
+  const bool headless = smoke || !screenshot_path.isEmpty();
+  if (smoke && demo) {
+    std::fprintf(stderr, "ft-gui: --smoke and --demo cannot be combined\n");
+    return 2;
+  }
+  if (smoke && !screenshot_path.isEmpty()) {
+    std::fprintf(stderr, "ft-gui: --smoke and --screenshot cannot be combined\n");
+    return 2;
+  }
+
+  WindowSize window_size;
+  if (parser.isSet(size_option)) {
+    const auto parsed = parse_size(parser.value(size_option));
+    if (!parsed.has_value()) {
+      std::fprintf(stderr, "ft-gui: --size expects WxH, for example 1280x800\n");
+      return 2;
+    }
+    window_size = *parsed;
+  }
 
   std::optional<std::string> adb_override;
   if (parser.isSet(adb_option)) {
@@ -56,33 +116,73 @@ int main(int argc, char** argv) {
   }
 
   const auto locator = ft::services::ToolLocator::for_host();
-  ft::domain::ToolPaths tools;
-  tools.adb = locator.resolve("adb", adb_override);
-  tools.fastboot = locator.resolve("fastboot", fastboot_override);
+  const std::string adb = locator.resolve("adb", adb_override);
+  const std::string fastboot = locator.resolve("fastboot", fastboot_override);
 
-  ft::gui::MainWindow window(std::move(tools));
-  const bool smoke = parser.isSet(smoke_option);
-  const QString screenshot_path = parser.value(screenshot_option);
-  const bool headless = smoke || !screenshot_path.isEmpty();
-  if (smoke) {
-    window.set_echo_log(true);
-    window.set_smoke(true);
-    QObject::connect(&window, &ft::gui::MainWindow::smoke_finished, &app,
-                     &QCoreApplication::quit);
-    QTimer::singleShot(20000, &app, &QCoreApplication::quit);
-  } else if (headless) {
-    QObject::connect(&window, &ft::gui::MainWindow::operation_finished, &app,
-                     [&app, &window, screenshot_path] {
-                       if (!screenshot_path.isEmpty() &&
-                           !window.grab().save(screenshot_path)) {
-                         std::fprintf(stderr, "ft-gui: could not save screenshot to %s\n",
-                                      screenshot_path.toUtf8().constData());
-                       }
-                       app.quit();
-                     });
-    QTimer::singleShot(20000, &app, &QCoreApplication::quit);
+  qmlRegisterType<ft::gui::AppBackend>("Ft.Gui", 1, 0, "AppBackend");
+  qmlRegisterType<ft::gui::DeviceListModel>("Ft.Gui", 1, 0, "DeviceListModel");
+  qmlRegisterType<ft::gui::WindowChrome>("Ft.Gui", 1, 0, "WindowChrome");
+
+  QQmlApplicationEngine engine;
+  engine.addImportPath(QStringLiteral("qrc:/qml"));
+  engine.setInitialProperties({
+      {QStringLiteral("startupAdb"), QString::fromUtf8(adb.data(), static_cast<qsizetype>(adb.size()))},
+      {QStringLiteral("startupFastboot"),
+       QString::fromUtf8(fastboot.data(), static_cast<qsizetype>(fastboot.size()))},
+      {QStringLiteral("startupDemo"), demo},
+      {QStringLiteral("startupSmoke"), smoke},
+      {QStringLiteral("startupHeadless"), headless},
+      {QStringLiteral("startupWidth"), window_size.width},
+      {QStringLiteral("startupHeight"), window_size.height},
+  });
+  engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
+  if (engine.rootObjects().isEmpty()) {
+    return 1;
   }
-  window.show();
-  window.start();
-  return app.exec();
+
+  auto* root = engine.rootObjects().constFirst();
+  auto* window = qobject_cast<QQuickWindow*>(root);
+  if (window == nullptr) {
+    std::fprintf(stderr, "ft-gui: root QML object is not a Window\n");
+    return 1;
+  }
+
+  int exit_code = 0;
+  bool timed_out = false;
+  if (headless) {
+    auto* poll = new QTimer(&app);
+    poll->setInterval(50);
+    QObject::connect(poll, &QTimer::timeout, &app, [&] {
+      if (smoke && root->property("smokeDone").toBool()) {
+        poll->stop();
+        app.quit();
+        return;
+      }
+      if (!screenshot_path.isEmpty() && root->property("initialLoadFinished").toBool()) {
+        poll->stop();
+        QTimer::singleShot(300, &app, [&] {
+          const QImage image = window->grabWindow();
+          if (image.isNull() || !image.save(screenshot_path)) {
+            std::fprintf(stderr, "ft-gui: could not save screenshot to %s\n",
+                         screenshot_path.toUtf8().constData());
+            exit_code = 1;
+          }
+          app.quit();
+        });
+      }
+    });
+    poll->start();
+    QTimer::singleShot(20000, &app, [&] {
+      timed_out = true;
+      std::fprintf(stderr, "ft-gui: headless run timed out\n");
+      exit_code = 1;
+      app.quit();
+    });
+  }
+
+  const int result = app.exec();
+  if (timed_out) {
+    return exit_code;
+  }
+  return result == 0 ? exit_code : result;
 }

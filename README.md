@@ -2,9 +2,10 @@
 
 C++20 CLI core for calling `adb` / `fastboot` safely: device observation, state/selection,
 `getvar`, guarded `flash`/`erase`, backup, verify and restore. The core is UI-independent and is
-also linked by the Qt 6 Widgets GUI.
+also linked by the Qt 6 Quick / QML GUI.
 
-当前进度：M0–M7 已完成；M8（Qt 6 GUI）进行中，Linux 最小 GUI 已可运行。完整测试与平台状态见
+当前进度：M0–M9 已完成（M9 为 Linux 验证）；M9 已把 GUI 呈现层从 Qt Widgets 切换为
+Qt Quick / QML，核心 `ft_core` 与 `services` 未改动。完整测试与平台状态见
 [docs/roadmap.md](docs/roadmap.md)。
 
 ## 使用
@@ -36,23 +37,36 @@ cmake --build --preset windows-mingw
 完整的 GoogleTest 套件仍依赖 POSIX shell 测试夹具；Windows 使用专用冒烟测试。真实
 adb/fastboot 的 USB 设备交互需要在 Windows 环境做真机验证。
 
-### Linux Qt 6 GUI（M8）
+### Linux Qt 6 Quick/QML GUI（M9）
 
-需要 Qt 6 Widgets + Concurrent 开发包（Ubuntu 可安装 `qt6-base-dev`，或通过
-`CMAKE_PREFIX_PATH` 指向 Qt 6 安装目录）：
+需要 Qt 6 Quick / Qml / Concurrent 开发包和 QML 运行时模块（Ubuntu 可安装
+`qt6-declarative-dev`、`qml6-module-qtquick`、`qml6-module-qtquick-controls`、
+`qml6-module-qtquick-layouts`、`qml6-module-qtquick-window`、
+`qml6-module-qtquick-dialogs`，或通过 `CMAKE_PREFIX_PATH` 指向 Qt 6 安装目录）：
 
 ```bash
 cmake --preset gui
 cmake --build --preset gui
-./scripts/gui-smoke.sh          # offscreen 冒烟：窗口、设备列表、getvar、wait
+./scripts/gui-smoke.sh          # offscreen 冒烟：devices/getvar/wait + demo 壳截图
+./build/gui/ft-gui --demo       # 假数据壳：评审布局与主题，不调用 services
+./build/gui/ft-gui              # 实时模式：调用 services 并使用真实设备
 
 # 若 Qt 6 不在系统默认搜索路径：
 cmake --preset gui -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64
 ```
 
-GUI 直接链接 `ft_core`，业务规则复用 services 层。写入设备的操作（flash/erase/restore）在
-执行前显示风险说明，并要求勾选确认后才启用确认按钮。Qt 6 采用 **LGPLv3 动态链接**；发布包必须
-附带 LGPLv3 文本与 Qt 声明，并保持可替换 Qt 动态库，详见 [third_party/README.md](third_party/README.md)。
+![ft Qt Quick/QML 壳界面（演示数据）](docs/images/m9-demo.png)
+
+QML 界面通过 `qmlRegisterType` 注册的 C++ 后端（`AppBackend` / `DeviceListModel`）直接调用
+`ft_core` 与 services；不链接 Qt Widgets，不使用 WebView / WebEngine。设备列表、getvar、wait 与
+flash/erase/backup/verify/restore 入口齐全；写入设备的操作（flash/erase/restore）在预检后显示
+目标、风险、镜像指纹，并要求勾选确认后才启用确认按钮。错误、忙碌进度、等待状态和设备切换均
+有界面反馈。
+
+当前实时资源（内部存储 / 运行内存 / 电池电量 / CPU 频率）与除 Fastboot 外的重启目标尚缺
+services 采集/入口：live 下显示“未采集”或限制提示，`--demo` 中用示例数据/模拟操作展示。
+Qt 6 采用 **LGPLv3 动态链接**；发布包必须附带 LGPLv3 文本与 Qt 声明，并保持可替换 Qt 动态库，
+详见 [third_party/README.md](third_party/README.md)。
 
 ## 开发调试用的 platform-tools
 

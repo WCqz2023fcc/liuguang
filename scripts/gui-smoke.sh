@@ -12,9 +12,11 @@ if [[ ! -x "${gui}" ]]; then
 fi
 
 log_file="$(mktemp)"
-trap 'rm -f -- "${log_file}"' EXIT
+demo_screenshot="$(mktemp --suffix=.png)"
+trap 'rm -f -- "${log_file}" "${demo_screenshot}"' EXIT
 
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}"
+export QT_QUICK_BACKEND="${QT_QUICK_BACKEND:-software}"
 timeout 30 "${gui}" --smoke \
   --adb-path "${root}/tests/gui/fake_adb.sh" \
   --fastboot-path "${root}/tests/gui/fake_fastboot.sh" 2>"${log_file}"
@@ -39,5 +41,30 @@ if grep -q '^Error \[' "${log_file}"; then
   cat "${log_file}" >&2
   exit 1
 fi
+if grep -Eq 'ReferenceError|TypeError|QQmlApplicationEngine failed|Binding loop|is not defined' \
+    "${log_file}"; then
+  echo "gui smoke: QML reported a runtime error" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
 
-echo "gui smoke: Qt window constructed, listed 2 fake devices, ran getvar and wait"
+if ! timeout 30 "${gui}" --demo --screenshot "${demo_screenshot}" --size 1280x800 \
+    2>"${log_file}"; then
+  echo "gui smoke: the demo shell exited with an error" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
+if [[ ! -s "${demo_screenshot}" ]]; then
+  echo "gui smoke: the demo shell screenshot was not created" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
+if grep -Eq 'ReferenceError|TypeError|QQmlApplicationEngine failed|Binding loop|is not defined' \
+    "${log_file}"; then
+  echo "gui smoke: the QML shell reported a runtime error" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
+
+echo "gui smoke: Qt Quick window constructed, listed 2 fake devices, ran getvar and wait"
+echo "gui smoke: demo shell rendered a 1280x800 screenshot"

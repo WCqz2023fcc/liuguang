@@ -48,7 +48,7 @@
     },
     {
       "name": "gui",
-      "displayName": "Qt 6 Widgets GUI (Debug, Ninja)",
+      "displayName": "Qt 6 Quick/QML GUI (Debug, Ninja)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gui",
       "cacheVariables": {

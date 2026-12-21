@@ -13,7 +13,7 @@ else()
   option(FT_BUILD_WINDOWS_SMOKE "Build Windows-only process and CLI smoke helpers" OFF)
 endif()
 
-option(FT_BUILD_GUI "Build the optional Qt 6 Widgets GUI" OFF)
+option(FT_BUILD_GUI "Build the optional Qt 6 Quick/QML GUI" OFF)
 
 find_package(Threads REQUIRED)
 
@@ -81,20 +81,58 @@ target_link_libraries(ft PRIVATE ft_core CLI11::CLI11 ft_json)
 target_compile_options(ft PRIVATE ${FT_WARNINGS})
 
 if(FT_BUILD_GUI)
-  find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent)
+  find_package(Qt6 REQUIRED COMPONENTS Quick Qml Concurrent)
   add_executable(ft_gui
     src/gui/main.cpp
-    src/gui/main_window.cpp
-    src/gui/main_window.h
-    src/gui/confirm_dialog.cpp
-    src/gui/confirm_dialog.h
+    src/gui/app_backend.cpp
+    src/gui/app_backend.h
+    src/gui/device_list_model.cpp
+    src/gui/device_list_model.h
+    src/gui/window_chrome.cpp
+    src/gui/window_chrome.h
   )
   set_target_properties(ft_gui PROPERTIES
     AUTOMOC ON
     OUTPUT_NAME "ft-gui"
   )
-  target_link_libraries(ft_gui PRIVATE ft_core Qt6::Widgets Qt6::Concurrent)
+  target_link_libraries(ft_gui PRIVATE ft_core Qt6::Quick Qt6::Qml Qt6::Concurrent)
   target_compile_options(ft_gui PRIVATE ${FT_WARNINGS})
+
+  qt_add_resources(ft_gui "ft_gui_qml"
+    PREFIX "/qml"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/qml"
+    FILES
+      src/gui/qml/AboutDialog.qml
+      src/gui/qml/AppIcon.qml
+      src/gui/qml/BrandMark.qml
+      src/gui/qml/Card.qml
+      src/gui/qml/Dashboard.qml
+      src/gui/qml/DetailsCard.qml
+      src/gui/qml/DeviceInfoCard.qml
+      src/gui/qml/FtButton.qml
+      src/gui/qml/FtComboBox.qml
+      src/gui/qml/FtTextField.qml
+      src/gui/qml/LogDialog.qml
+      src/gui/qml/Main.qml
+      src/gui/qml/MessageDialog.qml
+      src/gui/qml/NavGroup.qml
+      src/gui/qml/NavItem.qml
+      src/gui/qml/OperationDialog.qml
+      src/gui/qml/QuickActions.qml
+      src/gui/qml/ResourcePanel.qml
+      src/gui/qml/RingMetric.qml
+      src/gui/qml/RiskDialog.qml
+      src/gui/qml/SideBar.qml
+      src/gui/qml/StatusBar.qml
+      src/gui/qml/Theme.qml
+      src/gui/qml/TitleBar.qml
+      src/gui/qml/WindowButton.qml
+  )
+  qt_add_resources(ft_gui "ft_gui_assets"
+    PREFIX "/assets"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    FILES assets/background.png
+  )
 endif()
 
 if(WIN32 AND FT_BUILD_WINDOWS_SMOKE)
