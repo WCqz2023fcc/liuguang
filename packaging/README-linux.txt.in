@@ -1,0 +1,54 @@
+流光 Liuguang @FT_VERSION@ - Flashtool (Linux x86_64)
+=====================================================
+
+This package contains:
+  bin/ft                 CLI (device listing, wait, getvar, guarded flash/erase/reboot,
+                         backup/verify/restore)
+  bin/ft-gui             Qt 6 Quick / QML GUI launcher
+  libexec/ft-gui         GUI executable launched by bin/ft-gui
+  lib/                   bundled Qt 6 runtime libraries and non-system dependencies
+  share/qt6/qml/         bundled Qt 6 QML modules
+  share/applications/    liuguang.desktop desktop entry
+  share/icons/hicolor/   Liuguang app icons (16 to 512 px)
+  tools/platform-tools/linux/
+                         bundled adb and fastboot (@PLATFORM_TOOLS_VERSION@)
+  licenses/              LGPLv3, MIT, NOTICE and platform-tools license data
+
+Quick start:
+  bin/ft-gui
+  bin/ft --help
+  bin/ft devices --json
+  bin/ft reboot system --serial SERIAL --yes-i-know
+
+The bundled adb/fastboot are found automatically relative to the executable.
+Users do not need to install platform-tools. Explicit --adb-path/--fastboot-path,
+FT_PLATFORM_TOOLS_DIR and PATH remain available as overrides.
+
+Desktop integration (optional):
+  .desktop launches ft-gui, so add the package bin/ directory to PATH first. Then
+  install -Dm644 share/applications/liuguang.desktop \
+    ~/.local/share/applications/liuguang.desktop
+  cp -r share/icons/hicolor ~/.local/share/icons/
+  The desktop entry uses the icon name "liuguang" and StartupWMClass "liuguang".
+
+Qt runtime:
+  Built with Qt @QT_VERSION@. Qt is dynamically linked; the bundled Qt libraries
+  and QML modules can be replaced with compatible versions (LGPLv3). See
+  licenses/LGPL-3.0.txt and licenses/Qt-README.md.
+
+Safety:
+  flash/erase/restore/reboot require explicit confirmation. EDL (9008) is not
+  supported because entry commands differ by device model and SoC.
+
+Platform notes:
+  Built on @BUILD_OS@ with system Qt @QT_VERSION@. The package bundles Qt and
+  non-system runtime libraries; the host distribution supplies glibc,
+  libstdc++/libgcc, graphics drivers and X11/Wayland system libraries. The GUI
+  needs a desktop display (X11 or Wayland/XWayland). Headless check:
+    QT_QPA_PLATFORM=offscreen bin/ft-gui --demo --screenshot /tmp/ft.png
+
+Known limitations:
+  - EDL (9008) is not supported.
+  - The GUI requires working system graphics drivers and X11/Wayland libraries.
+  - Real-device USB testing in this release cycle was performed on Linux only;
+    Windows real-device USB testing remains pending.

@@ -174,6 +174,21 @@ void print_operation_result(const OperationOutput& result, bool json) {
             << clean(result.serial) << "'\n";
 }
 
+void print_reboot_result(const RebootOutput& result, bool json) {
+  if (json) {
+    nlohmann::json document;
+    document["operation"] = "reboot";
+    document["serial"] = clean(result.serial);
+    document["target"] = clean(result.target);
+    document["risk"] = clean(result.risk_note);
+    document["completed"] = true;
+    std::cout << dump_json(document) << '\n';
+    return;
+  }
+  std::cout << "reboot to '" << clean(result.target) << "' requested on device '"
+            << clean(result.serial) << "'\n";
+}
+
 void print_backup_result(const BackupOutput& result, bool json) {
   if (json) {
     nlohmann::json document;

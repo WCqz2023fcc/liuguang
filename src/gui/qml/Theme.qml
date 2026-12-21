@@ -3,40 +3,52 @@ import QtQuick
 QtObject {
   id: theme
 
-  // Light glass theme. Accent colours are reserved for primary actions,
-  // selection and status values; the background photo is visible through the
-  // high-opacity white surfaces.
+  // Dark frosted-glass theme. Surfaces are translucent deep blue over the
+  // static background; text is white/light blue and hairlines use
+  // rgba(255,255,255,0.15).
   readonly property color primary: "#2563EB"
   readonly property color primaryPressed: "#1D4ED8"
-  readonly property color primarySoft: "#EAF2FF"
-  readonly property color primarySoftHover: "#DDEAFF"
-  readonly property color primaryLine: "#BFD6FF"
-  readonly property color primaryTint: "#B7D2FF"
+  readonly property color primaryHover: "#3B82F6"
+  readonly property color accent: "#8AB4FF"
+  readonly property color primarySoft: "#338AB4FF"
+  readonly property color primarySoftHover: "#4D8AB4FF"
+  readonly property color primaryLine: "#668AB4FF"
+  readonly property color primaryTint: "#B38AB4FF"
 
-  readonly property color success: "#0F9D58"
-  readonly property color warning: "#D97706"
-  readonly property color error: "#DC2626"
+  readonly property color success: "#4ADE80"
+  readonly property color warning: "#FBBF24"
+  readonly property color error: "#F87171"
+  readonly property color successSoft: "#264ADE80"
+  readonly property color warningSoft: "#26FBBF24"
+  readonly property color errorSoft: "#33F87171"
+  readonly property color danger: "#DC2626"
+  readonly property color dangerHover: "#E5484D"
+  readonly property color dangerPressed: "#B91C1C"
 
-  readonly property color text: "#12213A"
-  readonly property color textSecondary: "#5C6B82"
-  readonly property color textMuted: "#93A0B3"
+  readonly property color text: "#F4F8FF"
+  readonly property color textSecondary: "#C2D2E8"
+  readonly property color textMuted: "#91A6C6"
   readonly property color textOnPrimary: "#FFFFFF"
 
-  readonly property color backgroundFallback: "#DDE9FC"
-  readonly property color scrim: "#59FFFFFF"
-  readonly property color titlebar: "#F0FFFFFF"
-  readonly property color sidebar: "#EEFFFFFF"
-  readonly property color statusbar: "#F1FFFFFF"
-  readonly property color card: "#E8FFFFFF"
-  readonly property color cardStrong: "#F5FFFFFF"
-  readonly property color dialog: "#FCFFFFFF"
-  readonly property color field: "#F7FAFE"
-  readonly property color fieldBorder: "#D9E3EF"
-  readonly property color border: "#D8E2EE"
-  readonly property color divider: "#E8EDF4"
-  readonly property color hover: "#F1F6FC"
-  readonly property color overlay: "#5C11223A"
-  readonly property color shadow: "#260B254D"
+  readonly property color backgroundFallback: "#050B16"
+  readonly property color scrim: "#59040A14"
+  readonly property color titlebar: "#C7081426"
+  readonly property color sidebar: "#7507182F"
+  readonly property color statusbar: "#D9081426"
+  readonly property color card: "#6B0A1730"
+  readonly property color cardStrong: "#800D2040"
+  readonly property color dialog: "#F20A1220"
+  readonly property color field: "#800A1730"
+  readonly property color fieldDisabled: "#400A1730"
+  readonly property color fieldBorder: "#26FFFFFF"
+  readonly property color border: "#26FFFFFF"
+  readonly property color divider: "#1FFFFFFF"
+  readonly property color hover: "#1AFFFFFF"
+  readonly property color overlay: "#B3050A14"
+  readonly property color shadow: "#6602070F"
+  readonly property color chip: "#660A1730"
+  readonly property color headerSurface: "#66061122"
+  readonly property color track: "#26FFFFFF"
 
   readonly property int radius: 8
   readonly property int controlRadius: 6
@@ -62,7 +74,7 @@ QtObject {
     if (tone === "muted")
       return theme.textMuted
     if (tone === "primary")
-      return theme.primary
+      return theme.accent
     return theme.text
   }
 }

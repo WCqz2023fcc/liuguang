@@ -83,7 +83,9 @@ int safety_refused(bool json, std::string_view operation, const std::string& tar
                    std::vector<std::string> extra_context) {
   std::vector<std::string> context;
   context.emplace_back("target device: " + target);
-  context.emplace_back("partition: " + partition);
+  if (!partition.empty()) {
+    context.emplace_back("partition: " + partition);
+  }
   if (!image.empty()) {
     context.emplace_back("image: " + image);
   }

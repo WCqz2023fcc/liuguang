@@ -1,0 +1,27 @@
+流光 Liuguang — Third-Party Notices
+====================================
+
+This distribution includes the following third-party software.
+
+Qt 6
+----
+Upstream: https://www.qt.io/ and https://download.qt.io/
+License: GNU Lesser General Public License v3 (LGPLv3), dynamically linked
+Files: licenses/LGPL-3.0.txt, licenses/Qt-README.md, licenses/Qt-notice.txt,
+       and licenses/qt-distribution/ when present
+
+nlohmann/json v3.11.3
+---------------------
+Upstream: https://github.com/nlohmann/json
+License: MIT
+Files: licenses/nlohmann-LICENSE.MIT
+
+Android platform-tools (adb / fastboot)
+---------------------------------------
+Upstream: https://developer.android.com/tools/releases/platform-tools
+License: Apache License 2.0
+Files: licenses/platform-tools-NOTICE.txt,
+       tools/platform-tools/<platform>/NOTICE.txt
+
+Build and test dependencies (GoogleTest, CLI11) are not shipped in the
+binary packages.

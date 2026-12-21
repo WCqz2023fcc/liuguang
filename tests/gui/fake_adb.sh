@@ -2,7 +2,7 @@
 # Deterministic adb stand-in for the headless GUI smoke test.
 case " $* " in
   *" devices -l "*)
-    printf 'List of devices attached\nGUISERIAL\tdevice product:ft model:GuiSmoke\n'
+    printf 'List of devices attached\nGUISERIAL\tdevice product:ft model:GuiSmoke device:guismoke\n'
     ;;
   *" shell df -k /data "*)
     printf 'Filesystem       1K-blocks      Used Available Use%% Mounted on\n'
@@ -31,6 +31,32 @@ case " $* " in
     printf '5 633000 2016000\n'
     printf '6 633000 2016000\n'
     printf '7 633000 2016000\n'
+    ;;
+  *" shell getprop "*)
+    printf '[ro.product.brand]: [Redmi]\n'
+    printf '[ro.product.manufacturer]: [Xiaomi]\n'
+    printf '[ro.product.model]: [GuiSmoke]\n'
+    printf '[ro.product.device]: [guismoke]\n'
+    printf '[ro.build.version.release]: [13]\n'
+    printf '[ro.build.version.incremental]: [OS1.0.10.0.TKHCNXM]\n'
+    printf '[ro.build.date]: [Wed Oct 29 11:14:48 UTC 2025]\n'
+    printf '[ro.soc.model]: [SM8250]\n'
+    printf '[ro.product.cpu.abi]: [arm64-v8a]\n'
+    printf '[ro.boot.slot_suffix]: [_b]\n'
+    printf '[ro.boot.flash.locked]: [0]\n'
+    printf '[ro.secureboot.lockstate]: [unlocked]\n'
+    printf '[ro.kernel.version]: [4.19]\n'
+    ;;
+  *" shell wm size "*)
+    printf 'Physical size: 1080x2400\n'
+    ;;
+  *" shell uname -r "*)
+    printf '4.19.157-perf-g92c089fc2d37\n'
+    ;;
+  *" shell getenforce "*)
+    printf 'Enforcing\n'
+    ;;
+  *" reboot "*)
     ;;
   *)
     printf 'fake adb: unsupported arguments\n' >&2

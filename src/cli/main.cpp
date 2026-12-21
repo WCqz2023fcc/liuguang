@@ -14,6 +14,7 @@
 #include "cli/flash_command.h"
 #include "cli/getvar_command.h"
 #include "cli/output.h"
+#include "cli/reboot_command.h"
 #include "cli/restore_command.h"
 #include "cli/wait_command.h"
 #include "core/error.h"
@@ -137,6 +138,18 @@ int main(int argc, char** argv) {
   erase_cmd->add_option("partition", erase_partition, "Target partition")->required();
   erase_cmd->add_flag("--yes-i-know", erase_yes_i_know,
                       "Confirm the risk note and allow the write operation");
+
+  std::string reboot_target;
+  bool reboot_yes_i_know = false;
+  auto* reboot_cmd =
+      app.add_subcommand("reboot", "Reboot a device to system, recovery, bootloader or fastbootd");
+  reboot_cmd->fallthrough(true);
+  reboot_cmd->footer(kGlobalFooter);
+  reboot_cmd->add_option("target", reboot_target,
+                         "Target: system, recovery, bootloader or fastbootd; edl is not supported")
+      ->required();
+  reboot_cmd->add_flag("--yes-i-know", reboot_yes_i_know,
+                       "Confirm the risk note and allow the reboot");
 
   std::string backup_partition;
   std::string backup_output;
@@ -287,6 +300,17 @@ int main(int argc, char** argv) {
       options.dry_run = dry_run;
       options.yes_i_know = erase_yes_i_know;
       return ft::cli::run_erase(options);
+    }
+
+    if (reboot_cmd->parsed()) {
+      ft::cli::RebootCommandOptions options;
+      options.tools = tools;
+      options.serial = selected_serial;
+      options.target = reboot_target;
+      options.json = json;
+      options.dry_run = dry_run;
+      options.yes_i_know = reboot_yes_i_know;
+      return ft::cli::run_reboot(options);
     }
 
     if (backup_cmd->parsed()) {

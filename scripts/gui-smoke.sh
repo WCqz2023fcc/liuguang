@@ -41,6 +41,21 @@ if ! grep -q '^Metrics on GUISERIAL: storage=50% memory=36% battery=76% cpu=8$' 
   cat "${log_file}" >&2
   exit 1
 fi
+if ! grep -q '^Info on GUISERIAL: brand=Redmi model=GuiSmoke android=13 slot=b selinux=Enforcing$' "${log_file}"; then
+  echo "gui smoke: live ADB device details were not collected" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
+if ! grep -q "Reboot completed: device 'GUISERIAL' to 'system'." "${log_file}"; then
+  echo "gui smoke: quick reboot to system did not reach the fake adb tool" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
+if ! grep -q "Reboot completed: device 'GUIFB' to 'fastbootd'." "${log_file}"; then
+  echo "gui smoke: quick reboot to FastbootD did not reach the fake fastboot tool" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
 if grep -q '^Error \[' "${log_file}"; then
   echo "gui smoke: an operation reported an error" >&2
   cat "${log_file}" >&2
@@ -71,5 +86,5 @@ if grep -Eq 'ReferenceError|TypeError|QQmlApplicationEngine failed|Binding loop|
   exit 1
 fi
 
-echo "gui smoke: Qt Quick window constructed, listed 2 fake devices, ran getvar, wait and metrics"
+echo "gui smoke: Qt Quick window constructed, listed 2 fake devices, ran getvar, wait, metrics, device details and quick reboots"
 echo "gui smoke: demo shell rendered a 1280x800 screenshot"

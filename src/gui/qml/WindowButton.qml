@@ -16,7 +16,7 @@ Item {
     anchors.fill: parent
     radius: 6
     color: root.closeButton
-           ? (mouse.pressed ? "#FECACA" : mouse.containsMouse ? "#FEE2E2" : "transparent")
+           ? (mouse.pressed ? "#55F87171" : mouse.containsMouse ? "#33F87171" : "transparent")
            : (mouse.pressed ? root.theme.primarySoft : mouse.containsMouse ? root.theme.hover
                                                                            : "transparent")
     Behavior on color { ColorAnimation { duration: 90 } }
@@ -26,7 +26,7 @@ Item {
     width: root.iconSize
     height: root.iconSize
     name: root.iconName
-    color: root.closeButton && mouse.containsMouse ? "#B91C1C" : root.theme.textSecondary
+    color: root.closeButton && mouse.containsMouse ? root.theme.error : root.theme.textSecondary
   }
   MouseArea {
     id: mouse

@@ -36,13 +36,17 @@ add_library(ft_core STATIC
   src/core/error.cpp
   src/core/sha256.cpp
   src/domain/device.cpp
+  src/domain/device_info.cpp
   src/domain/device_state.cpp
   src/domain/device_metrics.cpp
   src/domain/command.cpp
+  src/domain/reboot.cpp
   src/domain/output_parser.cpp
   src/services/device_enumerator.cpp
   src/services/device_service.cpp
+  src/services/device_info_service.cpp
   src/services/device_metrics_service.cpp
+  src/services/reboot_service.cpp
   src/services/flash_service.cpp
   src/services/backup_service.cpp
   src/services/tool_runner.cpp
@@ -58,7 +62,9 @@ target_link_libraries(ft_core PUBLIC Threads::Threads)
 
 include(FetchContent)
 
-find_package(CLI11 CONFIG QUIET)
+if(NOT CMAKE_CROSSCOMPILING)
+  find_package(CLI11 CONFIG QUIET)
+endif()
 if(NOT CLI11_FOUND)
   FetchContent_Declare(CLI11
     GIT_REPOSITORY https://github.com/CLIUtils/CLI11.git
@@ -74,6 +80,7 @@ add_executable(ft
   src/cli/wait_command.cpp
   src/cli/getvar_command.cpp
   src/cli/flash_command.cpp
+  src/cli/reboot_command.cpp
   src/cli/backup_command.cpp
   src/cli/operation_support.cpp
   src/cli/restore_command.cpp
@@ -83,7 +90,12 @@ target_link_libraries(ft PRIVATE ft_core CLI11::CLI11 ft_json)
 target_compile_options(ft PRIVATE ${FT_WARNINGS})
 
 if(FT_BUILD_GUI)
-  find_package(Qt6 REQUIRED COMPONENTS Quick Qml Concurrent)
+  if(WIN32)
+    enable_language(RC)
+  endif()
+  # Qt Quick Effects / MultiEffect (used by the frosted-glass panels) is
+  # available from Qt 6.5 onward.
+  find_package(Qt6 6.5 REQUIRED COMPONENTS Quick Qml Concurrent Gui)
   add_executable(ft_gui
     src/gui/main.cpp
     src/gui/app_backend.cpp
@@ -97,14 +109,28 @@ if(FT_BUILD_GUI)
     AUTOMOC ON
     OUTPUT_NAME "ft-gui"
   )
-  target_link_libraries(ft_gui PRIVATE ft_core Qt6::Quick Qt6::Qml Qt6::Concurrent)
+  if(WIN32)
+    set_target_properties(ft_gui PROPERTIES WIN32_EXECUTABLE TRUE)
+    configure_file(
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/liuguang.ico"
+      "${CMAKE_CURRENT_BINARY_DIR}/liuguang.ico"
+      COPYONLY
+    )
+    configure_file(
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/liuguang.rc.in"
+      "${CMAKE_CURRENT_BINARY_DIR}/liuguang.rc"
+      @ONLY
+    )
+    target_sources(ft_gui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/liuguang.rc")
+  endif()
+  target_link_libraries(ft_gui PRIVATE ft_core Qt6::Quick Qt6::Qml Qt6::Concurrent Qt6::Gui)
   target_compile_options(ft_gui PRIVATE ${FT_WARNINGS})
 
   qt_add_resources(ft_gui "ft_gui_qml"
     PREFIX "/qml"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/qml"
     FILES
-      src/gui/qml/AboutDialog.qml
+      src/gui/qml/AboutPage.qml
       src/gui/qml/AppIcon.qml
       src/gui/qml/BrandMark.qml
       src/gui/qml/Card.qml
@@ -114,12 +140,13 @@ if(FT_BUILD_GUI)
       src/gui/qml/FtButton.qml
       src/gui/qml/FtComboBox.qml
       src/gui/qml/FtTextField.qml
-      src/gui/qml/LogDialog.qml
+      src/gui/qml/GlassBackdrop.qml
+      src/gui/qml/LogPage.qml
       src/gui/qml/Main.qml
       src/gui/qml/MessageDialog.qml
       src/gui/qml/NavGroup.qml
       src/gui/qml/NavItem.qml
-      src/gui/qml/OperationDialog.qml
+      src/gui/qml/OperationPage.qml
       src/gui/qml/QuickActions.qml
       src/gui/qml/ResourcePanel.qml
       src/gui/qml/RingMetric.qml
@@ -133,7 +160,16 @@ if(FT_BUILD_GUI)
   qt_add_resources(ft_gui "ft_gui_assets"
     PREFIX "/assets"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
-    FILES assets/background.png
+    FILES
+      assets/background.png
+      assets/icons/liuguang-16.png
+      assets/icons/liuguang-32.png
+      assets/icons/liuguang-48.png
+      assets/icons/liuguang-128.png
+      assets/icons/liuguang-256.png
+      assets/icons/liuguang-512.png
+      assets/sponsor/alipay-qr.png
+      assets/sponsor/wechat-qr.png
   )
 endif()
 

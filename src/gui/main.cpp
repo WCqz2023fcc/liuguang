@@ -2,6 +2,7 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QImage>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -45,13 +46,21 @@ std::optional<WindowSize> parse_size(const QString& value) {
 
 int main(int argc, char** argv) {
   QGuiApplication app(argc, argv);
-  QCoreApplication::setApplicationName(QStringLiteral("ft-gui"));
+  QCoreApplication::setApplicationName(QStringLiteral("liuguang"));
   QCoreApplication::setApplicationVersion(QString::fromUtf8(FT_VERSION));
-  QCoreApplication::setOrganizationName(QStringLiteral("ft"));
+  QCoreApplication::setOrganizationName(QStringLiteral("liuguang"));
+  QGuiApplication::setApplicationDisplayName(QStringLiteral("流光 Liuguang"));
+  QGuiApplication::setDesktopFileName(QStringLiteral("liuguang"));
+
+  QIcon window_icon;
+  for (const char* size : {"16", "32", "48", "128", "256", "512"}) {
+    window_icon.addFile(QStringLiteral(":/assets/icons/liuguang-%1.png").arg(QLatin1String(size)));
+  }
+  QGuiApplication::setWindowIcon(window_icon);
 
   QCommandLineParser parser;
   parser.setApplicationDescription(
-      QStringLiteral("ft — Qt Quick / QML front-end for the Android flashing core"));
+      QStringLiteral("流光 Liuguang — Qt Quick / QML front-end for the Android flashing core"));
   parser.addHelpOption();
   parser.addVersionOption();
 
@@ -88,11 +97,11 @@ int main(int argc, char** argv) {
   const QString screenshot_path = parser.value(screenshot_option);
   const bool headless = smoke || !screenshot_path.isEmpty();
   if (smoke && demo) {
-    std::fprintf(stderr, "ft-gui: --smoke and --demo cannot be combined\n");
+    std::fprintf(stderr, "liuguang: --smoke and --demo cannot be combined\n");
     return 2;
   }
   if (smoke && !screenshot_path.isEmpty()) {
-    std::fprintf(stderr, "ft-gui: --smoke and --screenshot cannot be combined\n");
+    std::fprintf(stderr, "liuguang: --smoke and --screenshot cannot be combined\n");
     return 2;
   }
 
@@ -100,7 +109,7 @@ int main(int argc, char** argv) {
   if (parser.isSet(size_option)) {
     const auto parsed = parse_size(parser.value(size_option));
     if (!parsed.has_value()) {
-      std::fprintf(stderr, "ft-gui: --size expects WxH, for example 1280x800\n");
+      std::fprintf(stderr, "liuguang: --size expects WxH, for example 1280x800\n");
       return 2;
     }
     window_size = *parsed;
@@ -143,7 +152,7 @@ int main(int argc, char** argv) {
   auto* root = engine.rootObjects().constFirst();
   auto* window = qobject_cast<QQuickWindow*>(root);
   if (window == nullptr) {
-    std::fprintf(stderr, "ft-gui: root QML object is not a Window\n");
+    std::fprintf(stderr, "liuguang: root QML object is not a Window\n");
     return 1;
   }
 
@@ -163,7 +172,7 @@ int main(int argc, char** argv) {
         QTimer::singleShot(300, &app, [&] {
           const QImage image = window->grabWindow();
           if (image.isNull() || !image.save(screenshot_path)) {
-            std::fprintf(stderr, "ft-gui: could not save screenshot to %s\n",
+            std::fprintf(stderr, "liuguang: could not save screenshot to %s\n",
                          screenshot_path.toUtf8().constData());
             exit_code = 1;
           }
@@ -174,7 +183,7 @@ int main(int argc, char** argv) {
     poll->start();
     QTimer::singleShot(20000, &app, [&] {
       timed_out = true;
-      std::fprintf(stderr, "ft-gui: headless run timed out\n");
+      std::fprintf(stderr, "liuguang: headless run timed out\n");
       exit_code = 1;
       app.quit();
     });

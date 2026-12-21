@@ -8,6 +8,8 @@ case " $* " in
     printf '(bootloader) current-slot: a\n' >&2
     printf 'Finished. Total time: 0.001s\n'
     ;;
+  *" reboot "*)
+    ;;
   *)
     printf 'fake fastboot: unsupported arguments\n' >&2
     exit 2

@@ -56,6 +56,33 @@
         "FT_BUILD_TESTS": "OFF",
         "FT_BUILD_GUI": "ON"
       }
+    },
+    {
+      "name": "release-gui",
+      "displayName": "Release Qt 6 Quick/QML GUI (Linux, Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/release-gui",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "FT_BUILD_TESTS": "OFF",
+        "FT_BUILD_GUI": "ON"
+      }
+    },
+    {
+      "name": "windows-gui",
+      "displayName": "Release Qt 6 Quick/QML GUI for Windows x64 (MinGW cross, Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-gui",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-w64-x86_64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "FT_BUILD_TESTS": "OFF",
+        "FT_BUILD_WINDOWS_SMOKE": "OFF",
+        "FT_BUILD_GUI": "ON",
+        "CMAKE_PREFIX_PATH": "$env{QT_MINGW_DIR}",
+        "QT_HOST_PATH": "$env{QT_HOST_DIR}",
+        "CMAKE_DISABLE_FIND_PACKAGE_Vulkan": "TRUE"
+      }
     }
   ],
   "buildPresets": [
@@ -63,7 +90,9 @@
     { "name": "release", "configurePreset": "release" },
     { "name": "asan", "configurePreset": "asan" },
     { "name": "windows-mingw", "configurePreset": "windows-mingw" },
-    { "name": "gui", "configurePreset": "gui" }
+    { "name": "gui", "configurePreset": "gui" },
+    { "name": "release-gui", "configurePreset": "release-gui" },
+    { "name": "windows-gui", "configurePreset": "windows-gui" }
   ],
   "testPresets": [
     {

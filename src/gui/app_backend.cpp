@@ -1,6 +1,7 @@
 #include "gui/app_backend.h"
 
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QTimer>
@@ -22,6 +23,7 @@
 #include "core/sha256.h"
 #include "platform/host.h"
 #include "services/backup_service.h"
+#include "services/device_info_service.h"
 #include "services/device_metrics_service.h"
 #include "services/device_service.h"
 #include "services/flash_service.h"
@@ -102,11 +104,57 @@ QString state_tone(domain::DeviceState state) {
   return QStringLiteral("muted");
 }
 
+QString reboot_label(domain::RebootTarget target) {
+  switch (target) {
+    case domain::RebootTarget::System:
+      return QStringLiteral("系统");
+    case domain::RebootTarget::Recovery:
+      return QStringLiteral("Recovery");
+    case domain::RebootTarget::Bootloader:
+      return QStringLiteral("Fastboot");
+    case domain::RebootTarget::Fastbootd:
+      return QStringLiteral("FastbootD");
+    case domain::RebootTarget::Edl:
+      return QStringLiteral("EDL");
+  }
+  return QStringLiteral("设备");
+}
+
+QString command_text(const domain::Command& command) {
+  QStringList parts;
+  for (const std::string& arg : command.argv) {
+    parts << text(arg);
+  }
+  return parts.join(QLatin1Char(' '));
+}
+
 bool truthy(const QString& value) {
   const QString lowered = value.trimmed().toLower();
   return lowered == QStringLiteral("yes") || lowered == QStringLiteral("true") ||
          lowered == QStringLiteral("1") || lowered == QStringLiteral("on") ||
          lowered == QStringLiteral("enabled");
+}
+
+void set_selinux_security(const QString& raw, QString* value, QString* tone) {
+  const QString lowered = raw.trimmed().toLower();
+  if (lowered == QStringLiteral("enforcing")) {
+    *value = QStringLiteral("SELinux 严格模式");
+    *tone = QStringLiteral("normal");
+    return;
+  }
+  if (lowered == QStringLiteral("permissive")) {
+    *value = QStringLiteral("SELinux 宽容模式");
+    *tone = QStringLiteral("warning");
+    return;
+  }
+  if (lowered == QStringLiteral("disabled")) {
+    *value = QStringLiteral("SELinux 已禁用");
+    *tone = QStringLiteral("warning");
+    return;
+  }
+  *value = QStringLiteral("SELinux %1").arg(raw.trimmed());
+  *tone = lowered.contains(QStringLiteral("enforc")) ? QStringLiteral("normal")
+                                                    : QStringLiteral("warning");
 }
 
 QVariantMap detail_row(const QString& label, const QString& value,
@@ -151,13 +199,18 @@ struct RestorePreparation {
   services::PreparedOperation prepared;
 };
 
+struct AdbDashboardData {
+  core::Result<domain::DeviceMetrics> metrics;
+  core::Result<services::DeviceInfoResult> info;
+};
+
 }  // namespace
 
 AppBackend::AppBackend(QObject* parent)
     : QObject(parent), devices_(new DeviceListModel(this)) {
   resource_caption_ = QStringLiteral("ADB 设备");
   resource_hint_ = QStringLiteral(
-      "选择已授权的 ADB 设备后，通过 adb shell 采集内部存储、运行内存、电池和 CPU 频率。");
+      "选择已授权的 ADB 设备后，通过 adb shell 采集内部存储、运行内存、电池和 CPU 频率");
   storage_detail_ = QStringLiteral("—");
   memory_detail_ = QStringLiteral("—");
   battery_detail_ = QStringLiteral("—");
@@ -544,6 +597,7 @@ void AppBackend::selectIndex(int index, bool allow_auto_details) {
   }
   const QString previous_serial = selected_serial_;
   const bool previous_adb = selected_adb_;
+  const bool previous_fastboot = selected_fastboot_;
   const QVector<DeviceRecord>& records = devices_->records();
   selected_index_ = index;
   selected_group_.reset();
@@ -576,9 +630,12 @@ void AppBackend::selectIndex(int index, bool allow_auto_details) {
     right_details_.clear();
   }
 
-  if (selected_serial_ != previous_serial) {
+  if (selected_serial_ != previous_serial || selected_adb_ != previous_adb ||
+      selected_fastboot_ != previous_fastboot) {
     getvar_entries_.clear();
     getvar_serial_.clear();
+    adb_info_.reset();
+    adb_info_serial_.clear();
   }
   if (!demo_) {
     rebuildDetails();
@@ -598,13 +655,87 @@ void AppBackend::selectIndex(int index, bool allow_auto_details) {
     if (selected_fastboot_) {
       fetchGetvar(QStringLiteral("all"), false, false);
     } else if (selected_adb_) {
-      fetchMetrics(false);
+      fetchAdbData(false);
     }
   }
 }
 
 void AppBackend::rebuildDetails() {
-  if (selected_index_ < 0 || !selected_group_.has_value()) {
+  if (selected_index_ < 0) {
+    left_details_.clear();
+    right_details_.clear();
+    emit detailsChanged();
+    return;
+  }
+
+  if (selected_adb_ && adb_info_.has_value() &&
+      adb_info_serial_ == selected_serial_) {
+    const domain::DeviceInfo& info = *adb_info_;
+    const QString resolution =
+        info.resolution.has_value()
+            ? QStringLiteral("%1 × %2")
+                  .arg(info.resolution->width)
+                  .arg(info.resolution->height)
+            : QString();
+    QString unlocked;
+    QString unlocked_tone = QStringLiteral("default");
+    if (info.unlocked.has_value()) {
+      unlocked = *info.unlocked ? QStringLiteral("已解锁") : QStringLiteral("已锁定");
+      unlocked_tone = *info.unlocked ? QStringLiteral("warning")
+                                     : QStringLiteral("normal");
+    }
+    const QString current_slot = text(info.current_slot);
+    QString ab_value;
+    QString ab_tone = QStringLiteral("normal");
+    if (!current_slot.isEmpty()) {
+      ab_value = QStringLiteral("支持 · 当前槽 %1").arg(current_slot);
+    } else {
+      ab_tone = QStringLiteral("muted");
+    }
+    const QString model = !text(info.model).isEmpty() ? text(info.model)
+                                                      : propertyFromSelected("model");
+    const QString codename = !text(info.codename).isEmpty()
+                                 ? text(info.codename)
+                                 : propertyFromSelected("device");
+    const QString security_raw = text(info.selinux);
+    QString security_value;
+    QString security_tone = QStringLiteral("default");
+    if (!security_raw.isEmpty()) {
+      set_selinux_security(security_raw, &security_value, &security_tone);
+    }
+    const QString bootloader = text(info.bootloader);
+    QString bootloader_tone = QStringLiteral("default");
+    if (bootloader.compare(QStringLiteral("unlocked"), Qt::CaseInsensitive) == 0) {
+      bootloader_tone = QStringLiteral("warning");
+    } else if (bootloader.compare(QStringLiteral("locked"), Qt::CaseInsensitive) == 0) {
+      bootloader_tone = QStringLiteral("normal");
+    }
+
+    left_details_ = {
+        detail_row(QStringLiteral("品牌"), text(info.brand)),
+        detail_row(QStringLiteral("安卓版本"), text(info.android_version)),
+        detail_row(QStringLiteral("CPU 型号"), text(info.cpu_model)),
+        detail_row(QStringLiteral("CPU 架构"), text(info.cpu_arch)),
+        detail_row(QStringLiteral("分辨率"), resolution),
+        detail_row(QStringLiteral("解锁状态"), unlocked, unlocked_tone),
+        detail_row(QStringLiteral("A/B 分区"), ab_value, ab_tone),
+        detail_row(QStringLiteral("内核版本"), text(info.kernel_version)),
+    };
+    right_details_ = {
+        detail_row(QStringLiteral("型号"), model),
+        detail_row(QStringLiteral("设备代号"), codename),
+        detail_row(QStringLiteral("序列号"), selected_serial_),
+        detail_row(QStringLiteral("当前槽位"), current_slot, QStringLiteral("normal")),
+        detail_row(QStringLiteral("系统构建"), text(info.build)),
+        detail_row(QStringLiteral("构建日期"), text(info.build_date)),
+        detail_row(QStringLiteral("安全状态"), security_value, security_tone),
+        detail_row(QStringLiteral("Bootloader"), bootloader, bootloader_tone),
+    };
+    emit detailsChanged();
+    return;
+  }
+
+  if (!selected_group_.has_value()) {
     left_details_.clear();
     right_details_.clear();
     emit detailsChanged();
@@ -684,10 +815,7 @@ void AppBackend::rebuildDetails() {
       security_value = QStringLiteral("Secure Boot 未启用");
       security_tone = QStringLiteral("warning");
     } else {
-      security_value = QStringLiteral("SELinux %1").arg(secure);
-      security_tone = secure.contains(QStringLiteral("enforc"), Qt::CaseInsensitive)
-                          ? QStringLiteral("normal")
-                          : QStringLiteral("warning");
+      set_selinux_security(secure, &security_value, &security_tone);
     }
   }
   const QString bootloader = valueFromGetvar({"version-bootloader", "bootloader"});
@@ -763,7 +891,7 @@ void AppBackend::setMetricsUnavailable(const QString& caption, const QString& hi
 void AppBackend::setMetricsPending() {
   setMetricsUnavailable(
       QStringLiteral("ADB 设备"),
-      QStringLiteral("正在通过 adb shell 采集内部存储、运行内存、电池和 CPU 频率。"),
+      QStringLiteral("正在通过 adb shell 采集内部存储、运行内存、电池和 CPU 频率"),
       QStringLiteral("—"));
 }
 
@@ -787,19 +915,19 @@ void AppBackend::updateMetricsForSelectionState() {
     if (deviceCount() == 0) {
       setMetricsUnavailable(
           QStringLiteral("需 ADB 设备"),
-          QStringLiteral("连接 Android 设备并开启 USB 调试后刷新；资源通过 adb shell 采集。"),
+          QStringLiteral("连接 Android 设备并开启 USB 调试后刷新，资源通过 adb shell 采集"),
           QStringLiteral("未连接"));
     } else if (has_adb_device) {
       setMetricsUnavailable(
           QStringLiteral("选择 ADB 设备"),
           QStringLiteral("在右下角选择一台已授权的 ADB 设备后，通过 adb shell 采集内部存储、"
-                         "运行内存、电池和 CPU 频率。"),
+                         "运行内存、电池和 CPU 频率"),
           QStringLiteral("待选择"));
     } else {
       setMetricsUnavailable(
           QStringLiteral("需 ADB 设备"),
-          QStringLiteral("当前没有处于 Android ADB（device）状态的设备；资源通过 adb shell "
-                         "采集，可切换到系统后刷新。"),
+          QStringLiteral("当前没有处于 Android ADB（device）状态的设备，资源通过 adb shell "
+                         "采集，可切换到系统后刷新"),
           QStringLiteral("需 ADB 设备"));
     }
     return;
@@ -807,8 +935,8 @@ void AppBackend::updateMetricsForSelectionState() {
 
   setMetricsUnavailable(
       QStringLiteral("需 ADB 设备"),
-      QStringLiteral("资源通过 adb shell 采集；当前设备未处于 Android ADB（device）状态。"
-                     "切换到系统并授权 USB 调试后刷新即可。"),
+      QStringLiteral("资源通过 adb shell 采集，当前设备未处于 Android ADB（device）状态"
+                     "切换到系统并授权 USB 调试后刷新即可"),
       QStringLiteral("需 ADB 设备"));
 }
 
@@ -845,7 +973,7 @@ void AppBackend::applyMetrics(const domain::DeviceMetrics& metrics) {
   emit resourcesChanged();
 }
 
-void AppBackend::fetchMetrics(bool finish_initial_load) {
+void AppBackend::fetchAdbData(bool finish_initial_load) {
   if (demo_) {
     if (finish_initial_load) {
       finishInitialLoad();
@@ -870,66 +998,98 @@ void AppBackend::fetchMetrics(bool finish_initial_load) {
   const auto observe = observationProcess();
   const auto serial = selectedSerialBytes();
   const QString requested_serial = selected_serial_;
-  runAsync<core::Result<domain::DeviceMetrics>>(
+  runAsync<AdbDashboardData>(
       QStringLiteral("正在采集设备数据…"),
       [tools, observe, serial] {
-        services::DeviceMetricsService service;
-        return service.collect(serial, tools, observe);
+        services::DeviceInfoService info_service;
+        services::DeviceMetricsService metrics_service;
+        return AdbDashboardData{metrics_service.collect(serial, tools, observe),
+                                info_service.collect(serial, tools, observe)};
       },
-      [this, finish_initial_load, requested_serial](
-          core::Result<domain::DeviceMetrics> result) {
-        if (!result.ok()) {
-          const core::Error& error = result.error();
-          appendLog(
-              QStringLiteral("Warning: 设备数据采集失败：%1").arg(text(error.message)));
+      [this, finish_initial_load, requested_serial](AdbDashboardData data) {
+        auto log_error = [this](const QString& title, const core::Error& error) {
+          appendLog(QStringLiteral("Warning: %1：%2").arg(title, text(error.message)));
           if (!error.hint.empty()) {
             appendLog(QStringLiteral("Hint: %1").arg(text(error.hint)));
           }
           for (const std::string& item : error.context) {
             appendLog(text(item));
           }
-          if (error.code == core::ErrorCode::Unauthorized ||
-              error.code == core::ErrorCode::WrongDeviceState ||
-              error.code == core::ErrorCode::NoDevice ||
-              error.code == core::ErrorCode::MultipleDevices ||
-              error.code == core::ErrorCode::DeviceNotFound) {
-            setMetricsUnavailable(
-                QStringLiteral("需 ADB 设备"),
-                QStringLiteral("设备数据采集需要 Android 系统下已授权的 ADB 设备（device 状态）。"),
-                QStringLiteral("需 ADB 设备"));
-          } else {
-            setMetricsUnavailable(
-                QStringLiteral("采集失败"),
-                QStringLiteral("设备数据采集失败，详见运行日志。"),
-                QStringLiteral("不可用"));
+        };
+
+        if (data.info.ok()) {
+          const services::DeviceInfoResult& info_result = data.info.value();
+          for (const std::string& warning : info_result.warnings) {
+            appendLog(QStringLiteral("Warning: 设备详情：%1").arg(text(warning)));
           }
-          if (finish_initial_load) {
-            finishInitialLoad();
+          if (selected_serial_ == requested_serial && selected_adb_) {
+            adb_info_ = info_result.info;
+            adb_info_serial_ = requested_serial;
+            rebuildDetails();
           }
-          return;
+          appendLog(
+              QStringLiteral("Collected device info from %1: brand=%2 model=%3 "
+                             "android=%4 slot=%5")
+                  .arg(requested_serial, text(info_result.info.brand),
+                       text(info_result.info.model),
+                       text(info_result.info.android_version),
+                       text(info_result.info.current_slot)));
+        } else {
+          const core::Error& error = data.info.error();
+          log_error(QStringLiteral("设备详情采集失败"), error);
+          if (selected_serial_ == requested_serial && selected_adb_) {
+            adb_info_.reset();
+            adb_info_serial_.clear();
+            rebuildDetails();
+          }
         }
-        if (selected_serial_ != requested_serial) {
-          if (finish_initial_load) {
-            finishInitialLoad();
+
+        if (data.metrics.ok()) {
+          if (selected_serial_ == requested_serial && selected_adb_) {
+            applyMetrics(data.metrics.value());
+            appendLog(QStringLiteral("Collected device metrics from %1: storage=%2% "
+                                     "memory=%3% battery=%4% cpu=%5")
+                          .arg(text(data.metrics.value().serial),
+                               QString::number(data.metrics.value().storage.used_percent),
+                               QString::number(data.metrics.value().memory.used_percent),
+                               QString::number(data.metrics.value().battery.percent),
+                               QString::number(static_cast<qulonglong>(
+                                   data.metrics.value().cpu_frequencies.size()))));
           }
-          return;
+        } else {
+          const core::Error& error = data.metrics.error();
+          log_error(QStringLiteral("设备数据采集失败"), error);
+          if (selected_serial_ == requested_serial) {
+            if (error.code == core::ErrorCode::Unauthorized ||
+                error.code == core::ErrorCode::WrongDeviceState ||
+                error.code == core::ErrorCode::NoDevice ||
+                error.code == core::ErrorCode::MultipleDevices ||
+                error.code == core::ErrorCode::DeviceNotFound) {
+              setMetricsUnavailable(
+                  QStringLiteral("需 ADB 设备"),
+                  QStringLiteral("设备数据采集需要 Android 系统下已授权的 ADB 设备（device "
+                                 "状态）"),
+                  QStringLiteral("需 ADB 设备"));
+            } else {
+              setMetricsUnavailable(
+                  QStringLiteral("采集失败"),
+                  QStringLiteral("设备数据采集失败，详见运行日志"),
+                  QStringLiteral("不可用"));
+            }
+          }
         }
-        applyMetrics(result.value());
-        appendLog(QStringLiteral("Collected device metrics from %1: storage=%2% memory=%3% "
-                                 "battery=%4% cpu=%5")
-                      .arg(text(result.value().serial),
-                           QString::number(result.value().storage.used_percent),
-                           QString::number(result.value().memory.used_percent),
-                           QString::number(result.value().battery.percent),
-                           QString::number(static_cast<qulonglong>(
-                               result.value().cpu_frequencies.size()))));
         if (finish_initial_load) {
           finishInitialLoad();
         }
       },
-      [this, finish_initial_load] {
+      [this, finish_initial_load, requested_serial] {
+        if (selected_serial_ == requested_serial && selected_adb_) {
+          adb_info_.reset();
+          adb_info_serial_.clear();
+          rebuildDetails();
+        }
         setMetricsUnavailable(QStringLiteral("采集失败"),
-                              QStringLiteral("设备数据采集失败，详见运行日志。"),
+                              QStringLiteral("设备数据采集失败，详见运行日志"),
                               QStringLiteral("不可用"));
         if (finish_initial_load) {
           finishInitialLoad();
@@ -988,7 +1148,7 @@ void AppBackend::refreshDevices() {
         if (selectedIsFastboot()) {
           fetchGetvar(QStringLiteral("all"), false, true);
         } else if (selected_adb_) {
-          fetchMetrics(true);
+          fetchAdbData(true);
         } else {
           finishInitialLoad();
         }
@@ -1093,9 +1253,9 @@ void AppBackend::fetchGetvar(const QString& variable, bool manual, bool finish_i
                      }
                      QString message;
                      if (normalized == QStringLiteral("all")) {
-                       message = QStringLiteral("已读取 %1 项变量（演示数据）。").arg(count);
+                       message = QStringLiteral("已读取 %1 项变量（演示数据）").arg(count);
                      } else {
-                       message = QStringLiteral("演示模式：变量 %1 没有示例值。").arg(normalized);
+                       message = QStringLiteral("演示模式：变量 %1 没有示例值").arg(normalized);
                        for (const auto& pair : entries) {
                          if (pair.first == normalized) {
                            message = QStringLiteral("%1: %2（演示数据）")
@@ -1156,7 +1316,7 @@ void AppBackend::fetchGetvar(const QString& variable, bool manual, bool finish_i
           if (normalized == QStringLiteral("all")) {
             appendCompletionLog(
                 QStringLiteral("Fastboot 变量"),
-                QStringLiteral("已读取 %1 项变量。").arg(value.entries.size()),
+                QStringLiteral("已读取 %1 项变量").arg(value.entries.size()),
                 QStringLiteral("success"));
           } else {
             QStringList lines;
@@ -1247,7 +1407,7 @@ void AppBackend::waitForState(const QString& state, int timeout_seconds) {
                                  .arg(serial, target_name));
                    appendCompletionLog(
                        QStringLiteral("等待完成"),
-                       QStringLiteral("设备 '%1' 已进入 '%2'（演示数据）。").arg(serial, target_name),
+                       QStringLiteral("设备 '%1' 已进入 '%2'（演示数据）").arg(serial, target_name),
                        QStringLiteral("success"));
                  });
     return;
@@ -1284,13 +1444,13 @@ void AppBackend::waitForState(const QString& state, int timeout_seconds) {
         if (value.reached) {
           appendCompletionLog(
               QStringLiteral("等待完成"),
-              QStringLiteral("设备 '%1' 已进入 '%2'。")
+              QStringLiteral("设备 '%1' 已进入 '%2'")
                   .arg(text(value.serial), text(domain::to_string(value.target))),
               QStringLiteral("success"));
         } else {
           appendCompletionLog(
               QStringLiteral("等待超时"),
-              QStringLiteral("过去 %1 次观测后，设备 '%2' 仍未进入 '%3'。")
+              QStringLiteral("过去 %1 次观测后，设备 '%2' 仍未进入 '%3'")
                   .arg(QString::number(value.polls), text(value.serial),
                        text(domain::to_string(value.target))),
               QStringLiteral("warning"));
@@ -1308,59 +1468,34 @@ void AppBackend::enterFastboot() {
     return;
   }
   const QString serial_text = selected_serial_;
+  PendingAction pending;
+  pending.kind = PendingKind::EnterFastboot;
+  pending.serial = bytes(serial_text);
+  pending.risk_note = domain::reboot_risk_note(domain::RebootTarget::Bootloader);
+  pending_ = pending;
 
+  QVariantMap request;
+  request.insert(QStringLiteral("operation"), QStringLiteral("fastboot"));
+  request.insert(QStringLiteral("title"), QStringLiteral("确认重启到 Fastboot"));
+  request.insert(QStringLiteral("confirmLabel"), QStringLiteral("重启到 Fastboot"));
+  request.insert(QStringLiteral("risk"), text(pending.risk_note));
+  request.insert(QStringLiteral("serial"), serial_text);
+  request.insert(QStringLiteral("target"), QStringLiteral("bootloader"));
+  QString summary =
+      QStringLiteral("目标设备：%1（%2）\n当前状态：%3\n操作：调用 enter_fastboot 检查设备"
+                     "状态，必要时执行 adb reboot bootloader，并等待进入 Fastboot")
+          .arg(selected_model_, serial_text,
+               selected_state_label_.isEmpty() ? QStringLiteral("—") : selected_state_label_);
   if (demo_) {
-    runDemoAsync(QStringLiteral("正在重启到 Fastboot…"), 650, [this, serial_text] {
-      appendLog(QStringLiteral("Device '%1' reached 'fastboot' after 1 poll(s).")
-                    .arg(serial_text));
-      appendCompletionLog(QStringLiteral("Fastboot"),
-                          QStringLiteral("设备 '%1' 已切换到 Fastboot（演示数据）。")
-                              .arg(serial_text),
-                          QStringLiteral("success"));
-    });
-    return;
+    summary += QStringLiteral("\n\n演示模式不会执行真实重启");
   }
-
-  const auto tools = tools_;
-  const auto observe = observationProcess();
-  const auto serial = selectedSerialBytes();
-  runAsync<core::Result<services::WaitResult>>(
-      QStringLiteral("正在重启到 Fastboot…"),
-      [tools, observe, serial] {
-        services::DeviceService service;
-        auto selected = service.select(serial, tools, observe);
-        if (!selected.ok()) {
-          return core::Result<services::WaitResult>{selected.error()};
-        }
-        services::WaitOptions options;
-        options.tools = tools;
-        options.process = observe;
-        options.timeout = std::chrono::seconds(60);
-        options.poll_interval = std::chrono::milliseconds(500);
-        return service.enter_fastboot(selected.value().serial, options);
-      },
-      [this](core::Result<services::WaitResult> result) {
-        if (!result.ok()) {
-          emitFailure(QStringLiteral("重启到 Fastboot 失败"), result.error());
-          return;
-        }
-        const services::WaitResult& value = result.value();
-        if (!value.devices.empty()) {
-          adoptLiveDevices(value.devices, value.warnings, false);
-        }
-        appendWaitLog(value);
-        if (value.reached) {
-          appendCompletionLog(
-              QStringLiteral("Fastboot"),
-              QStringLiteral("设备 '%1' 已进入 Fastboot。").arg(text(value.serial)),
-              QStringLiteral("success"));
-        } else {
-          appendCompletionLog(
-              QStringLiteral("Fastboot 超时"),
-              QStringLiteral("设备 '%1' 未在 60 秒内进入 Fastboot。").arg(text(value.serial)),
-              QStringLiteral("warning"));
-        }
-      });
+  request.insert(QStringLiteral("summary"), summary);
+  request.insert(
+      QStringLiteral("note"),
+      demo_ ? QStringLiteral("演示模式：确认后仅模拟进入 Fastboot，不执行真实命令")
+            : QStringLiteral("确认后会重新检查设备状态与唯一选中设备，并等待设备进入 "
+                             "Fastboot，状态或连接发生变化时不会执行重启"));
+  emit confirmationRequested(request);
 }
 
 void AppBackend::quickAction(const QString& action) {
@@ -1371,36 +1506,123 @@ void AppBackend::quickAction(const QString& action) {
     enterFastboot();
     return;
   }
-  QString label;
+
+  domain::RebootTarget target = domain::RebootTarget::System;
   if (action == QStringLiteral("system")) {
-    label = QStringLiteral("系统");
-  } else if (action == QStringLiteral("fastbootd")) {
-    label = QStringLiteral("FastbootD");
+    target = domain::RebootTarget::System;
   } else if (action == QStringLiteral("recovery")) {
-    label = QStringLiteral("Recovery");
+    target = domain::RebootTarget::Recovery;
+  } else if (action == QStringLiteral("fastbootd")) {
+    target = domain::RebootTarget::Fastbootd;
   } else if (action == QStringLiteral("edl")) {
-    label = QStringLiteral("EDL");
+    emitFailure(QStringLiteral("不支持的重启目标"), domain::edl_reboot_unsupported_error());
+    return;
   } else {
     emitUsageFailure(QStringLiteral("快捷操作"), QStringLiteral("未知的重启目标"),
                      QStringLiteral("请使用系统、Fastboot、FastbootD、Recovery 或 EDL"));
     return;
   }
 
-  if (demo_) {
-    runDemoAsync(QStringLiteral("正在重启到 %1…").arg(label), 700, [this, label] {
-      appendLog(QStringLiteral("Demo: simulated reboot to %1.").arg(label));
-      appendCompletionLog(QStringLiteral("快捷操作"),
-                          QStringLiteral("演示模式：已模拟重启到 %1。").arg(label),
-                          QStringLiteral("success"));
-    });
+  if (selected_index_ < 0) {
+    emitUsageFailure(QStringLiteral("无法重启"), QStringLiteral("请先选择设备"),
+                     QStringLiteral("在页面右下角选择目标设备"));
     return;
   }
-  appendCompletionLog(
-      QStringLiteral("快捷操作"),
-      QStringLiteral("当前核心服务没有提供「重启到 %1」入口。可使用 Fastboot 切换，"
-                     "其余目标待服务层补齐后接入。")
-          .arg(label),
-      QStringLiteral("warning"));
+
+  const QString label = reboot_label(target);
+  const QString serial_text = selected_serial_;
+  if (demo_) {
+    PendingAction pending;
+    pending.kind = PendingKind::Reboot;
+    pending.serial = bytes(serial_text);
+    pending.reboot_target = target;
+    pending.risk_note = domain::reboot_risk_note(target);
+    pending_ = pending;
+
+    QVariantMap request;
+    request.insert(QStringLiteral("operation"), QStringLiteral("reboot"));
+    request.insert(QStringLiteral("title"), QStringLiteral("确认重启到 %1").arg(label));
+    request.insert(QStringLiteral("confirmLabel"), QStringLiteral("重启到 %1").arg(label));
+    request.insert(QStringLiteral("risk"), text(pending.risk_note));
+    request.insert(QStringLiteral("serial"), serial_text);
+    request.insert(QStringLiteral("target"), text(domain::to_string(target)));
+    request.insert(QStringLiteral("summary"),
+                   QStringLiteral("目标设备：%1（%2）\n当前状态：%3\n重启目标：%4\n\n"
+                                  "演示模式不会执行真实重启")
+                       .arg(selected_model_, serial_text,
+                            selected_state_label_.isEmpty() ? QStringLiteral("—")
+                                                            : selected_state_label_,
+                            label));
+    request.insert(QStringLiteral("note"),
+                   QStringLiteral("演示模式：确认后仅模拟重启，不执行真实命令"));
+    emit confirmationRequested(request);
+    return;
+  }
+
+  const auto tools = tools_;
+  const auto observe = observationProcess();
+  const auto serial = selectedSerialBytes();
+  runAsync<core::Result<services::PreparedReboot>>(
+      QStringLiteral("正在检查设备状态…"),
+      [tools, observe, serial, target] {
+        services::RebootService service;
+        services::RebootRequest request;
+        request.serial = serial;
+        request.target = target;
+        return service.prepare_reboot(request, tools, observe);
+      },
+      [this, target, label](core::Result<services::PreparedReboot> result) {
+        if (!result.ok()) {
+          emitFailure(QStringLiteral("无法重启到 %1").arg(label), result.error());
+          if (smoke_auto_confirm_) {
+            smoke_auto_confirm_ = false;
+            finishSmoke();
+          }
+          return;
+        }
+        beginRebootConfirmation(result.value(), target);
+      },
+      [this] {
+        if (smoke_auto_confirm_) {
+          smoke_auto_confirm_ = false;
+          finishSmoke();
+        }
+      });
+}
+
+void AppBackend::beginRebootConfirmation(const services::PreparedReboot& prepared,
+                                         domain::RebootTarget target) {
+  PendingAction pending;
+  pending.kind = PendingKind::Reboot;
+  pending.serial = prepared.device.serial;
+  pending.reboot_target = target;
+  pending.risk_note = prepared.command.risk_note;
+  pending_ = pending;
+
+  const QString label = reboot_label(target);
+  const QString serial = text(prepared.device.serial);
+  QVariantMap request;
+  request.insert(QStringLiteral("operation"), QStringLiteral("reboot"));
+  request.insert(QStringLiteral("title"), QStringLiteral("确认重启到 %1").arg(label));
+  request.insert(QStringLiteral("confirmLabel"), QStringLiteral("重启到 %1").arg(label));
+  request.insert(QStringLiteral("risk"), text(prepared.command.risk_note));
+  request.insert(QStringLiteral("serial"), serial);
+  request.insert(QStringLiteral("target"), text(domain::to_string(target)));
+  request.insert(QStringLiteral("summary"),
+                 QStringLiteral("目标序列号：%1\n当前状态：%2\n重启目标：%3\n命令：%4\n\n"
+                                "重启会中断连接，执行前会重新检查设备状态与唯一选中设备")
+                     .arg(serial, text(domain::to_string(prepared.device.state)), label,
+                          command_text(prepared.command)));
+  request.insert(QStringLiteral("note"),
+                 QStringLiteral("确认令牌绑定当前目标序列号与重启目标，执行前会重新预检，"
+                                "设备状态或选择发生变化会导致校验失败"));
+  emit confirmationRequested(request);
+
+  if (smoke_auto_confirm_) {
+    appendLog(QStringLiteral("Smoke: auto-confirming reboot to '%1'.")
+                  .arg(text(domain::to_string(target))));
+    confirmPrepared();
+  }
 }
 
 void AppBackend::prepareFlash(const QString& partition, const QString& image) {
@@ -1442,10 +1664,10 @@ void AppBackend::prepareFlash(const QString& partition, const QString& image) {
         core::sha256_hex(bytes(QStringLiteral("demo-flash\n%1\n%2\n%3")
                                    .arg(selected_serial_, clean_partition, clean_image)));
     const std::string risk =
-        bytes(QStringLiteral("刷入会覆盖目标分区；错误镜像可能导致设备无法启动。"
-                             "请确认镜像来源和目标分区。"));
-    PendingWrite pending;
-    pending.kind = WriteKind::Flash;
+        bytes(QStringLiteral("刷入会覆盖目标分区，错误镜像可能导致设备无法启动"
+                             "请确认镜像来源和目标分区"));
+    PendingAction pending;
+    pending.kind = PendingKind::Flash;
     pending.serial = bytes(selected_serial_);
     pending.partition = bytes(clean_partition);
     pending.image = image_path;
@@ -1466,7 +1688,7 @@ void AppBackend::prepareFlash(const QString& partition, const QString& image) {
     request.insert(QStringLiteral("summary"),
                    QStringLiteral("目标设备：%1（%2）\n目标分区：%3\n镜像文件：%4\n"
                                   "镜像大小：%5 字节\nSHA-256：%6\n\n"
-                                  "演示模式不会执行真实写入。")
+                                  "演示模式不会执行真实写入")
                        .arg(selected_model_, selected_serial_, clean_partition, clean_image,
                             QString::number(static_cast<qulonglong>(size)), text(digest)));
     emit confirmationRequested(request);
@@ -1507,8 +1729,8 @@ void AppBackend::beginFlashConfirmation(const services::PreparedOperation& prepa
     return;
   }
   const core::FileFingerprint fingerprint = *prepared.image_fingerprint;
-  PendingWrite pending;
-  pending.kind = WriteKind::Flash;
+  PendingAction pending;
+  pending.kind = PendingKind::Flash;
   pending.serial = prepared.device.serial;
   pending.partition = bytes(partition);
   pending.image = image_path;
@@ -1559,10 +1781,10 @@ void AppBackend::prepareErase(const QString& partition) {
       return;
     }
     const std::string risk =
-        bytes(QStringLiteral("擦除会清除目标分区内容，且通常无法恢复；"
-                             "错误的分区可能导致设备无法启动。"));
-    PendingWrite pending;
-    pending.kind = WriteKind::Erase;
+        bytes(QStringLiteral("擦除会清除目标分区内容，且通常无法恢复，"
+                             "错误的分区可能导致设备无法启动"));
+    PendingAction pending;
+    pending.kind = PendingKind::Erase;
     pending.serial = bytes(selected_serial_);
     pending.partition = bytes(clean_partition);
     pending.risk_note = risk;
@@ -1577,7 +1799,7 @@ void AppBackend::prepareErase(const QString& partition) {
     request.insert(QStringLiteral("partition"), clean_partition);
     request.insert(QStringLiteral("summary"),
                    QStringLiteral("目标设备：%1（%2）\n目标分区：%3\n\n"
-                                  "演示模式不会执行真实擦除。")
+                                  "演示模式不会执行真实擦除")
                        .arg(selected_model_, selected_serial_, clean_partition));
     emit confirmationRequested(request);
     return;
@@ -1607,8 +1829,8 @@ void AppBackend::prepareErase(const QString& partition) {
 
 void AppBackend::beginEraseConfirmation(const services::PreparedOperation& prepared,
                                         const QString& partition) {
-  PendingWrite pending;
-  pending.kind = WriteKind::Erase;
+  PendingAction pending;
+  pending.kind = PendingKind::Erase;
   pending.serial = prepared.device.serial;
   pending.partition = bytes(partition);
   pending.risk_note = prepared.command.risk_note;
@@ -1648,10 +1870,10 @@ void AppBackend::prepareRestore(const QString& image) {
     const std::string digest = core::sha256_hex(
         bytes(QStringLiteral("demo-restore\n%1\n%2").arg(selected_serial_, clean_image)));
     const std::string risk =
-        bytes(QStringLiteral("恢复会用备份镜像覆盖目标分区；如果镜像或清单不匹配，"
-                             "设备可能无法启动。"));
-    PendingWrite pending;
-    pending.kind = WriteKind::Restore;
+        bytes(QStringLiteral("恢复会用备份镜像覆盖目标分区，如果镜像或清单不匹配，"
+                             "设备可能无法启动"));
+    PendingAction pending;
+    pending.kind = PendingKind::Restore;
     pending.serial = bytes(selected_serial_);
     pending.partition = "boot";
     pending.image = image_path;
@@ -1672,7 +1894,7 @@ void AppBackend::prepareRestore(const QString& image) {
                    QStringLiteral("目标设备：%1（%2）\n目标分区：boot\n镜像文件：%3\n"
                                   "SHA-256：%4\n清单文件：%3.ftbackup\n"
                                   "备份来源序列号：%2\n\n"
-                                  "演示模式不会执行真实写入。")
+                                  "演示模式不会执行真实写入")
                        .arg(selected_model_, selected_serial_, clean_image, text(digest)));
     emit confirmationRequested(request);
     return;
@@ -1734,8 +1956,8 @@ void AppBackend::beginRestoreConfirmation(const services::VerifyResult& verified
     return;
   }
   const core::FileFingerprint fingerprint = *prepared.image_fingerprint;
-  PendingWrite pending;
-  pending.kind = WriteKind::Restore;
+  PendingAction pending;
+  pending.kind = PendingKind::Restore;
   pending.serial = prepared.device.serial;
   pending.partition = verified.partition;
   pending.image = image_path;
@@ -1771,45 +1993,65 @@ void AppBackend::confirmPrepared() {
   }
   if (!demo_) {
     switch (pending_->kind) {
-      case WriteKind::Flash:
+      case PendingKind::Flash:
         confirmLiveFlash();
         return;
-      case WriteKind::Erase:
+      case PendingKind::Erase:
         confirmLiveErase();
         return;
-      case WriteKind::Restore:
+      case PendingKind::Restore:
         confirmLiveRestore();
+        return;
+      case PendingKind::Reboot:
+        confirmLiveReboot();
+        return;
+      case PendingKind::EnterFastboot:
+        confirmLiveEnterFastboot();
         return;
     }
   }
 
-  const PendingWrite pending = *pending_;
+  const PendingAction pending = *pending_;
   pending_.reset();
   QString title;
   QString message;
   QString log_line;
   switch (pending.kind) {
-    case WriteKind::Flash:
+    case PendingKind::Flash:
       title = QStringLiteral("刷写完成");
       log_line = QStringLiteral("Flash completed: partition '%1' on device '%2' (image %3).")
                      .arg(text(pending.partition), text(pending.serial), path_text(pending.image));
-      message = QStringLiteral("演示模式：已模拟将分区 '%1' 刷入设备 '%2'。")
+      message = QStringLiteral("演示模式：已模拟将分区 '%1' 刷入设备 '%2'")
                     .arg(text(pending.partition), text(pending.serial));
       break;
-    case WriteKind::Erase:
+    case PendingKind::Erase:
       title = QStringLiteral("擦除完成");
       log_line = QStringLiteral("Erase completed: partition '%1' on device '%2'.")
                      .arg(text(pending.partition), text(pending.serial));
-      message = QStringLiteral("演示模式：已模拟擦除设备 '%1' 的分区 '%2'。")
+      message = QStringLiteral("演示模式：已模拟擦除设备 '%1' 的分区 '%2'")
                     .arg(text(pending.serial), text(pending.partition));
       break;
-    case WriteKind::Restore:
+    case PendingKind::Restore:
       title = QStringLiteral("恢复完成");
       log_line = QStringLiteral("Restore completed: partition '%1' on device '%2' (image %3).")
                      .arg(text(pending.partition), text(pending.serial),
                           path_text(pending.image));
-      message = QStringLiteral("演示模式：已模拟将备份恢复到设备 '%1' 的分区 '%2'。")
+      message = QStringLiteral("演示模式：已模拟将备份恢复到设备 '%1' 的分区 '%2'")
                     .arg(text(pending.serial), text(pending.partition));
+      break;
+    case PendingKind::Reboot:
+      title = QStringLiteral("重启完成");
+      log_line = QStringLiteral("Demo: simulated reboot to '%1'.")
+                     .arg(text(domain::to_string(pending.reboot_target)));
+      message =
+          QStringLiteral("演示模式：已模拟重启到 %1").arg(reboot_label(pending.reboot_target));
+      break;
+    case PendingKind::EnterFastboot:
+      title = QStringLiteral("Fastboot");
+      log_line = QStringLiteral("Device '%1' reached 'fastboot' after 1 poll(s).")
+                     .arg(text(pending.serial));
+      message = QStringLiteral("演示模式：已模拟将设备 '%1' 切换到 Fastboot")
+                    .arg(text(pending.serial));
       break;
   }
   runDemoAsync(QStringLiteral("正在执行演示操作…"), 900,
@@ -1823,7 +2065,7 @@ void AppBackend::confirmLiveFlash() {
   if (!pending_.has_value()) {
     return;
   }
-  const PendingWrite pending = *pending_;
+  const PendingAction pending = *pending_;
   pending_.reset();
   const std::string token = services::flash_confirmation_token(
       pending.serial, pending.partition, pending.fingerprint);
@@ -1852,7 +2094,7 @@ void AppBackend::confirmLiveFlash() {
         appendLog(QStringLiteral("Flash completed: partition '%1' on device '%2' (image %3).")
                       .arg(partition, serial, image_text));
         appendCompletionLog(QStringLiteral("刷写完成"),
-                            QStringLiteral("已将镜像刷入设备 '%1' 的分区 '%2'。")
+                            QStringLiteral("已将镜像刷入设备 '%1' 的分区 '%2'")
                                 .arg(serial, partition),
                             QStringLiteral("success"));
       });
@@ -1862,7 +2104,7 @@ void AppBackend::confirmLiveErase() {
   if (!pending_.has_value()) {
     return;
   }
-  const PendingWrite pending = *pending_;
+  const PendingAction pending = *pending_;
   pending_.reset();
   const std::string token =
       services::erase_confirmation_token(pending.serial, pending.partition);
@@ -1889,7 +2131,7 @@ void AppBackend::confirmLiveErase() {
         appendLog(QStringLiteral("Erase completed: partition '%1' on device '%2'.")
                       .arg(partition, serial));
         appendCompletionLog(QStringLiteral("擦除完成"),
-                            QStringLiteral("已擦除设备 '%1' 的分区 '%2'。").arg(serial, partition),
+                            QStringLiteral("已擦除设备 '%1' 的分区 '%2'").arg(serial, partition),
                             QStringLiteral("success"));
       });
 }
@@ -1898,7 +2140,7 @@ void AppBackend::confirmLiveRestore() {
   if (!pending_.has_value()) {
     return;
   }
-  const PendingWrite pending = *pending_;
+  const PendingAction pending = *pending_;
   pending_.reset();
   const std::string token = services::flash_confirmation_token(
       pending.serial, pending.partition, pending.fingerprint);
@@ -1927,9 +2169,113 @@ void AppBackend::confirmLiveRestore() {
         appendLog(QStringLiteral("Restore completed: partition '%1' on device '%2' (image %3).")
                       .arg(partition, serial, image_text));
         appendCompletionLog(QStringLiteral("恢复完成"),
-                            QStringLiteral("已将备份恢复到设备 '%1' 的分区 '%2'。")
+                            QStringLiteral("已将备份恢复到设备 '%1' 的分区 '%2'")
                                 .arg(serial, partition),
                             QStringLiteral("success"));
+      });
+}
+
+void AppBackend::confirmLiveReboot() {
+  if (!pending_.has_value()) {
+    return;
+  }
+  const PendingAction pending = *pending_;
+  pending_.reset();
+  services::RebootRequest request;
+  request.serial = pending.serial;
+  request.target = pending.reboot_target;
+  request.confirmed = true;
+  request.confirmation_token =
+      services::reboot_confirmation_token(pending.serial, pending.reboot_target);
+  const auto tools = tools_;
+  const auto processes = operationProcesses();
+  const QString serial = text(pending.serial);
+  const QString label = reboot_label(pending.reboot_target);
+  const QString target_token = text(domain::to_string(pending.reboot_target));
+  const domain::RebootTarget target = pending.reboot_target;
+  runAsync<core::Result<void>>(
+      QStringLiteral("正在重启到 %1…").arg(label),
+      [request, tools, processes] {
+        services::RebootService service;
+        return service.reboot(request, tools, processes);
+      },
+      [this, serial, label, target_token, target](core::Result<void> result) {
+        if (!result.ok()) {
+          emitFailure(QStringLiteral("重启到 %1 失败").arg(label), result.error());
+          if (smoke_auto_confirm_) {
+            smoke_auto_confirm_ = false;
+            finishSmoke();
+          }
+          return;
+        }
+        appendLog(QStringLiteral("Reboot completed: device '%1' to '%2'.")
+                      .arg(serial, target_token));
+        appendCompletionLog(QStringLiteral("重启完成"),
+                            QStringLiteral("设备 '%1' 已重启到 %2").arg(serial, label),
+                            QStringLiteral("success"));
+        if (smoke_auto_confirm_) {
+          if (target == domain::RebootTarget::System) {
+            smokeRebootFastbootd();
+          } else {
+            smoke_auto_confirm_ = false;
+            finishSmoke();
+          }
+        }
+      },
+      [this] {
+        if (smoke_auto_confirm_) {
+          smoke_auto_confirm_ = false;
+          finishSmoke();
+        }
+      });
+}
+
+void AppBackend::confirmLiveEnterFastboot() {
+  if (!pending_.has_value()) {
+    return;
+  }
+  const PendingAction pending = *pending_;
+  pending_.reset();
+  const auto tools = tools_;
+  const auto observe = observationProcess();
+  const std::optional<std::string> serial =
+      pending.serial.empty() ? std::nullopt : std::optional<std::string>(pending.serial);
+  runAsync<core::Result<services::WaitResult>>(
+      QStringLiteral("正在重启到 Fastboot…"),
+      [tools, observe, serial] {
+        services::DeviceService service;
+        auto selected = service.select(serial, tools, observe);
+        if (!selected.ok()) {
+          return core::Result<services::WaitResult>{selected.error()};
+        }
+        services::WaitOptions options;
+        options.tools = tools;
+        options.process = observe;
+        options.timeout = std::chrono::seconds(60);
+        options.poll_interval = std::chrono::milliseconds(500);
+        return service.enter_fastboot(selected.value().serial, options);
+      },
+      [this](core::Result<services::WaitResult> result) {
+        if (!result.ok()) {
+          emitFailure(QStringLiteral("重启到 Fastboot 失败"), result.error());
+          return;
+        }
+        const services::WaitResult& value = result.value();
+        if (!value.devices.empty()) {
+          adoptLiveDevices(value.devices, value.warnings, false);
+        }
+        appendWaitLog(value);
+        if (value.reached) {
+          appendCompletionLog(
+              QStringLiteral("Fastboot"),
+              QStringLiteral("设备 '%1' 已进入 Fastboot").arg(text(value.serial)),
+              QStringLiteral("success"));
+        } else {
+          appendCompletionLog(
+              QStringLiteral("Fastboot 超时"),
+              QStringLiteral("设备 '%1' 未在 60 秒内进入 Fastboot").arg(text(value.serial)),
+              QStringLiteral("warning"));
+        }
       });
 }
 
@@ -1939,14 +2285,20 @@ void AppBackend::cancelPrepared() {
   }
   QString label;
   switch (pending_->kind) {
-    case WriteKind::Flash:
+    case PendingKind::Flash:
       label = QStringLiteral("Flash");
       break;
-    case WriteKind::Erase:
+    case PendingKind::Erase:
       label = QStringLiteral("Erase");
       break;
-    case WriteKind::Restore:
+    case PendingKind::Restore:
       label = QStringLiteral("Restore");
+      break;
+    case PendingKind::Reboot:
+      label = QStringLiteral("Reboot");
+      break;
+    case PendingKind::EnterFastboot:
+      label = QStringLiteral("Fastboot");
       break;
   }
   appendLog(QStringLiteral("%1 cancelled.").arg(label));
@@ -1993,7 +2345,7 @@ void AppBackend::runBackup(const QString& partition, const QString& image) {
                    appendLog(QStringLiteral("Manifest: %1").arg(manifest));
                    appendCompletionLog(
                        QStringLiteral("备份完成"),
-                       QStringLiteral("分区 '%1' 已备份到 %2（演示数据）。\n清单：%3")
+                       QStringLiteral("分区 '%1' 已备份到 %2（演示数据）\n清单：%3")
                            .arg(clean_partition, clean_image, manifest),
                        QStringLiteral("success"));
                  });
@@ -2030,7 +2382,7 @@ void AppBackend::runBackup(const QString& partition, const QString& image) {
         appendLog(QStringLiteral("SHA-256: %1").arg(text(value.fingerprint.sha256)));
         appendCompletionLog(
             QStringLiteral("备份完成"),
-            QStringLiteral("分区 '%1' 已备份到 %2。\n清单：%3")
+            QStringLiteral("分区 '%1' 已备份到 %2\n清单：%3")
                 .arg(text(value.partition), path_text(value.image), path_text(value.manifest)),
             QStringLiteral("success"));
       });
@@ -2078,7 +2430,7 @@ void AppBackend::verifyBackup(const QString& image) {
         appendLog(QStringLiteral("Manifest: %1").arg(path_text(value.manifest)));
         appendCompletionLog(
             QStringLiteral("校验通过"),
-            QStringLiteral("镜像与清单一致。\n分区：%1\nSHA-256：%2\n清单：%3")
+            QStringLiteral("镜像与清单一致\n分区：%1\nSHA-256：%2\n清单：%3")
                 .arg(text(value.partition), text(value.fingerprint.sha256),
                      path_text(value.manifest)),
             QStringLiteral("success"));
@@ -2100,6 +2452,46 @@ QString AppBackend::localPath(const QString& value) const {
     }
   }
   return cleaned;
+}
+
+void AppBackend::openLicense(const QString& file_name) {
+  if (file_name.isEmpty() || file_name.contains(QLatin1Char('/')) ||
+      file_name.contains(QLatin1Char('\\')) || file_name == QStringLiteral(".") ||
+      file_name == QStringLiteral("..")) {
+    emit completionMessage(QStringLiteral("许可证文件不可用"),
+                           QStringLiteral("许可证文件名无效"), QStringLiteral("warning"));
+    return;
+  }
+
+  const QString app_dir = QCoreApplication::applicationDirPath();
+  const QString source_root = QDir::cleanPath(app_dir + QStringLiteral("/../.."));
+  QStringList candidates;
+  for (const QString& relative : {QStringLiteral("/licenses"), QStringLiteral("/../licenses"),
+                                  QStringLiteral("/../../licenses")}) {
+    candidates << QDir::cleanPath(app_dir + relative + QLatin1Char('/') + file_name);
+  }
+  if (file_name == QStringLiteral("LGPL-3.0.txt")) {
+    candidates << source_root + QStringLiteral("/third_party/qt/LGPL-3.0.txt");
+  } else if (file_name == QStringLiteral("nlohmann-LICENSE.MIT")) {
+    candidates << source_root + QStringLiteral("/third_party/nlohmann/LICENSE.MIT");
+  } else if (file_name == QStringLiteral("NOTICE.txt")) {
+    candidates << source_root + QStringLiteral("/packaging/NOTICE.txt");
+  }
+
+  for (const QString& candidate : candidates) {
+    if (!QFileInfo(candidate).isFile()) {
+      continue;
+    }
+    if (QDesktopServices::openUrl(QUrl::fromLocalFile(candidate))) {
+      return;
+    }
+    emit completionMessage(QStringLiteral("无法打开许可证"),
+                           QStringLiteral("系统未提供可打开该文件的应用"),
+                           QStringLiteral("warning"));
+    return;
+  }
+  emit completionMessage(QStringLiteral("许可证文件不可用"),
+                         QStringLiteral("许可证文件仅在发布包中提供"), QStringLiteral("warning"));
 }
 
 void AppBackend::startSmoke() {
@@ -2222,9 +2614,76 @@ void AppBackend::smokeMetrics() {
                            QString::number(result.value().battery.percent),
                            QString::number(static_cast<qulonglong>(
                                result.value().cpu_frequencies.size()))));
-        finishSmoke();
+        smokeDeviceInfo();
       },
       [this] { finishSmoke(); });
+}
+
+void AppBackend::smokeDeviceInfo() {
+  if (!smoke_ || selected_index_ < 0) {
+    finishSmoke();
+    return;
+  }
+  const auto tools = tools_;
+  const auto observe = observationProcess();
+  const auto serial = selectedSerialBytes();
+  const QString serial_text = selected_serial_;
+  runAsync<core::Result<services::DeviceInfoResult>>(
+      QStringLiteral("Smoke: device info"),
+      [tools, observe, serial] {
+        services::DeviceInfoService service;
+        return service.collect(serial, tools, observe);
+      },
+      [this, serial_text](core::Result<services::DeviceInfoResult> result) {
+        if (!result.ok()) {
+          emitFailure(QStringLiteral("设备详情采集失败"), result.error());
+          finishSmoke();
+          return;
+        }
+        const domain::DeviceInfo& info = result.value().info;
+        appendLog(QStringLiteral("Info on %1: brand=%2 model=%3 android=%4 slot=%5 "
+                                 "selinux=%6")
+                      .arg(serial_text, text(info.brand), text(info.model),
+                           text(info.android_version), text(info.current_slot),
+                           text(info.selinux)));
+        for (const std::string& warning : result.value().warnings) {
+          appendLog(QStringLiteral("Warning: %1").arg(text(warning)));
+        }
+        smokeRebootSystem();
+      },
+      [this] { finishSmoke(); });
+}
+
+void AppBackend::smokeRebootSystem() {
+  if (!smoke_ || selected_index_ < 0) {
+    finishSmoke();
+    return;
+  }
+  smoke_auto_confirm_ = true;
+  quickAction(QStringLiteral("system"));
+}
+
+void AppBackend::smokeRebootFastbootd() {
+  if (!smoke_) {
+    return;
+  }
+  const QVector<DeviceRecord>& records = devices_->records();
+  int fastboot_index = -1;
+  for (int index = 0; index < records.size(); ++index) {
+    if (records.at(index).fastboot) {
+      fastboot_index = index;
+      break;
+    }
+  }
+  if (fastboot_index < 0) {
+    appendLog(QStringLiteral("Smoke: no fastboot device for the reboot check."));
+    smoke_auto_confirm_ = false;
+    finishSmoke();
+    return;
+  }
+  selectIndex(fastboot_index, false);
+  smoke_auto_confirm_ = true;
+  quickAction(QStringLiteral("fastbootd"));
 }
 
 }  // namespace ft::gui

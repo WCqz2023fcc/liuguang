@@ -26,6 +26,12 @@ struct OperationOutput {
   std::string risk_note;
 };
 
+struct RebootOutput {
+  std::string serial;
+  std::string target;
+  std::string risk_note;
+};
+
 struct BackupOutput {
   std::string serial;
   std::string partition;
@@ -48,6 +54,7 @@ void print_error(const core::Error& error, bool json);
 void print_version(bool json);
 void print_dry_run(const std::vector<domain::Command>& commands, bool json);
 void print_operation_result(const OperationOutput& result, bool json);
+void print_reboot_result(const RebootOutput& result, bool json);
 void print_backup_result(const BackupOutput& result, bool json);
 void print_verify_result(const VerifyOutput& result, bool json);
 void print_devices(const std::vector<domain::Device>& devices,

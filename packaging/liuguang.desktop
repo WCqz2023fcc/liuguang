@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=流光
+Name[en]=Liuguang
+GenericName=安卓刷机工具
+GenericName[en]=Flashtool
+Comment=Android 设备刷写与维护工具
+Comment[en]=Android device flashing and maintenance tool
+Exec=ft-gui
+TryExec=ft-gui
+Icon=liuguang
+Terminal=false
+Categories=Utility;
+Keywords=android;adb;fastboot;flash;liuguang;
+StartupNotify=true
+StartupWMClass=liuguang

@@ -158,6 +158,24 @@ std::filesystem::path write_fastboot_operation_tool(const FakeTools& tools,
   return tools.write_script("fastboot", body);
 }
 
+// adb/fastboot fake for reboot tests: answers `devices -l` and records any
+// `reboot ...` invocation in marker. The marker lives outside the script so a
+// refused, rejected or dry-run reboot can prove it never reached the tool.
+std::filesystem::path write_reboot_tool(const FakeTools& tools, const std::string& name,
+                                        const std::string& devices_output,
+                                        const std::filesystem::path& marker) {
+  std::string body = "case \" $* \" in\n";
+  body += "  *\" devices -l \"*)\n";
+  body += "    cat <<'FT_DEV_EOF'\n" + ensure_newline(devices_output) + "FT_DEV_EOF\n";
+  body += "    ;;\n";
+  body += "  *\" reboot \"*)\n";
+  body += "    printf '%s\\n' \"$*\" >> \"" + marker.string() + "\"\n";
+  body += "    ;;\n";
+  body += "  *) exit 2 ;;\n";
+  body += "esac\n";
+  return tools.write_script(name, body);
+}
+
 std::string read_text_file(const std::filesystem::path& path) {
   std::ifstream in(path, std::ios::binary);
   return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
@@ -1185,4 +1203,176 @@ TEST(CliErase, DryRunUnconfirmedAndConfirmed) {
   EXPECT_EQ(json_string(document["serial"]), "SERIAL");
   EXPECT_EQ(json_string(document["partition"]), "logo");
   EXPECT_NE(read_text_file(marker).find("erase logo"), std::string::npos);
+}
+
+TEST(CliReboot, DryRunPrintsCommandAndRiskWithoutProcesses) {
+  FakeTools tools;
+  const auto marker = tools.dir() / "reboot.marker";
+  const auto adb = write_reboot_tool(tools, "adb", "List of devices attached\n", marker);
+  const auto fastboot = write_reboot_tool(tools, "fastboot", "", marker);
+
+  const auto system =
+      run_ft({"reboot", "system", "--serial", "SERIAL", "--dry-run", "--json", "--adb-path",
+              adb.string(), "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(system.error, platform::ProcessError::None);
+  ASSERT_EQ(system.exit_code, 0) << system.stderr_text;
+  EXPECT_TRUE(system.stderr_text.empty());
+  const auto system_document = nlohmann::json::parse(system.stdout_text);
+  ASSERT_EQ(system_document["commands"].size(), 1u);
+  EXPECT_EQ(system_document["commands"][0],
+            (nlohmann::json{adb.string(), "-s", "SERIAL", "reboot"}));
+  ASSERT_EQ(system_document["risks"].size(), 1u);
+  EXPECT_NE(system_document["risks"][0].get<std::string>().find("reboot"),
+            std::string::npos);
+  EXPECT_FALSE(std::filesystem::exists(marker));
+
+  const auto fastbootd =
+      run_ft({"reboot", "fastbootd", "--serial", "SERIAL", "--dry-run", "--json",
+              "--adb-path", adb.string(), "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(fastbootd.error, platform::ProcessError::None);
+  ASSERT_EQ(fastbootd.exit_code, 0) << fastbootd.stderr_text;
+  const auto fastbootd_document = nlohmann::json::parse(fastbootd.stdout_text);
+  ASSERT_EQ(fastbootd_document["commands"].size(), 1u);
+  EXPECT_EQ(fastbootd_document["commands"][0],
+            (nlohmann::json{fastboot.string(), "-s", "SERIAL", "reboot", "fastboot"}));
+  EXPECT_FALSE(std::filesystem::exists(marker));
+}
+
+TEST(CliReboot, UnconfirmedRefusesBeforeToolProcess) {
+  FakeTools tools;
+  const auto marker = tools.dir() / "reboot.marker";
+  const auto adb = write_reboot_tool(tools, "adb", "List of devices attached\n", marker);
+  const auto fastboot = write_reboot_tool(tools, "fastboot", "", marker);
+
+  const auto json_result =
+      run_ft({"reboot", "system", "--serial", "SERIAL", "--json", "--adb-path", adb.string(),
+              "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(json_result.error, platform::ProcessError::None);
+  EXPECT_EQ(json_result.exit_code, 10);
+  EXPECT_TRUE(json_result.stderr_text.empty());
+  const auto document = nlohmann::json::parse(json_result.stdout_text);
+  EXPECT_EQ(json_string(document["error"]["code_name"]), "SafetyRefused");
+  EXPECT_TRUE(json_context_contains(document, "risk:"));
+  EXPECT_TRUE(json_context_contains(document, "reboot target: system"));
+  EXPECT_FALSE(std::filesystem::exists(marker));
+
+  const auto human_result =
+      run_ft({"reboot", "recovery", "--serial", "SERIAL", "--adb-path", adb.string(),
+              "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(human_result.error, platform::ProcessError::None);
+  EXPECT_EQ(human_result.exit_code, 10);
+  EXPECT_NE(human_result.stderr_text.find("--yes-i-know"), std::string::npos);
+  EXPECT_NE(human_result.stderr_text.find("risk:"), std::string::npos);
+  EXPECT_FALSE(std::filesystem::exists(marker));
+}
+
+TEST(CliReboot, ConfirmedSystemRunsFakeAdb) {
+  FakeTools tools;
+  const auto marker = tools.dir() / "reboot.marker";
+  const auto adb = write_reboot_tool(tools, "adb", "List of devices attached\nSERIAL\tdevice\n",
+                                           marker);
+  const auto fastboot = write_reboot_tool(tools, "fastboot", "", marker);
+
+  const auto result =
+      run_ft({"reboot", "system", "--yes-i-know", "--json", "--adb-path", adb.string(),
+              "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+  EXPECT_TRUE(result.stderr_text.empty());
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_EQ(json_string(document["operation"]), "reboot");
+  EXPECT_EQ(json_string(document["serial"]), "SERIAL");
+  EXPECT_EQ(json_string(document["target"]), "system");
+  EXPECT_TRUE(document["completed"].get<bool>());
+  EXPECT_FALSE(document["risk"].get<std::string>().empty());
+
+  const std::string marker_text = read_text_file(marker);
+  EXPECT_NE(marker_text.find("-s SERIAL reboot"), std::string::npos);
+  EXPECT_EQ(marker_text.find("reboot system"), std::string::npos);
+}
+
+TEST(CliReboot, FastbootdChecksStateAndRunsFakeFastboot) {
+  {
+    FakeTools tools;
+    const auto marker = tools.dir() / "reboot.marker";
+    const auto adb =
+        write_reboot_tool(tools, "adb", "List of devices attached\nSERIAL\tdevice\n", marker);
+    const auto fastboot = write_reboot_tool(tools, "fastboot", "", marker);
+
+    const auto result =
+        run_ft({"reboot", "fastbootd", "--yes-i-know", "--json", "--adb-path", adb.string(),
+                "--fastboot-path", fastboot.string()});
+    ASSERT_EQ(result.error, platform::ProcessError::None);
+    EXPECT_EQ(result.exit_code, 7);
+    const auto document = nlohmann::json::parse(result.stdout_text);
+    EXPECT_EQ(json_string(document["error"]["code_name"]), "WrongDeviceState");
+    EXPECT_FALSE(std::filesystem::exists(marker));
+  }
+  {
+    FakeTools tools;
+    const auto marker = tools.dir() / "reboot.marker";
+    const auto adb = write_reboot_tool(tools, "adb", "List of devices attached\n", marker);
+    const auto fastboot =
+        write_reboot_tool(tools, "fastboot", "SERIAL\tfastboot\n", marker);
+
+    const auto result =
+        run_ft({"reboot", "fastbootd", "--yes-i-know", "--json", "--adb-path", adb.string(),
+                "--fastboot-path", fastboot.string()});
+    ASSERT_EQ(result.error, platform::ProcessError::None);
+    ASSERT_EQ(result.exit_code, 0) << result.stderr_text;
+    const auto document = nlohmann::json::parse(result.stdout_text);
+    EXPECT_EQ(json_string(document["operation"]), "reboot");
+    EXPECT_EQ(json_string(document["serial"]), "SERIAL");
+    EXPECT_EQ(json_string(document["target"]), "fastbootd");
+    EXPECT_NE(read_text_file(marker).find("-s SERIAL reboot fastboot"), std::string::npos);
+  }
+}
+
+TEST(CliReboot, MultipleDevicesWithoutSerialRefused) {
+  FakeTools tools;
+  const auto marker = tools.dir() / "reboot.marker";
+  const auto adb = write_reboot_tool(
+      tools, "adb", "List of devices attached\nA\tdevice\nB\tdevice\n", marker);
+  const auto fastboot = write_reboot_tool(tools, "fastboot", "", marker);
+
+  const auto result =
+      run_ft({"reboot", "system", "--yes-i-know", "--json", "--adb-path", adb.string(),
+              "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 5);
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_EQ(json_string(document["error"]["code_name"]), "MultipleDevices");
+  EXPECT_FALSE(std::filesystem::exists(marker));
+}
+
+TEST(CliReboot, EdlIsRejectedWithoutRunningTools) {
+  FakeTools tools;
+  const auto marker = tools.dir() / "reboot.marker";
+  const auto adb =
+      write_reboot_tool(tools, "adb", "List of devices attached\nSERIAL\tdevice\n", marker);
+  const auto fastboot = write_reboot_tool(tools, "fastboot", "SERIAL\tfastboot\n", marker);
+
+  const auto result =
+      run_ft({"reboot", "edl", "--yes-i-know", "--json", "--adb-path", adb.string(),
+              "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 2);
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_EQ(json_string(document["error"]["code_name"]), "Usage");
+  EXPECT_NE(document["error"]["message"].get<std::string>().find("EDL"), std::string::npos);
+  EXPECT_FALSE(std::filesystem::exists(marker));
+
+  const auto dry_run = run_ft({"reboot", "edl", "--dry-run", "--json"});
+  ASSERT_EQ(dry_run.error, platform::ProcessError::None);
+  EXPECT_EQ(dry_run.exit_code, 2);
+}
+
+TEST(CliReboot, UnknownTargetRejected) {
+  const auto result = run_ft({"reboot", "fastboot", "--json"});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  EXPECT_EQ(result.exit_code, 2);
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_EQ(json_string(document["error"]["code_name"]), "Usage");
+  EXPECT_NE(document["error"]["message"].get<std::string>().find("invalid reboot target"),
+            std::string::npos);
 }

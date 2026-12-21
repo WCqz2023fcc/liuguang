@@ -33,14 +33,14 @@ Item {
 
         ctx.lineWidth = lineWidth
         ctx.lineCap = "round"
-        ctx.strokeStyle = "#E4ECF7"
+        ctx.strokeStyle = root.theme.track
         ctx.beginPath()
         ctx.arc(cx, cy, radius, 0, Math.PI * 2)
         ctx.stroke()
 
         if (root.available && root.percent > 0) {
           var fraction = Math.min(root.percent, 100) / 100
-          ctx.strokeStyle = root.theme.primary
+          ctx.strokeStyle = root.theme.accent
           ctx.beginPath()
           if (fraction >= 0.999) {
             ctx.arc(cx, cy, radius, 0, Math.PI * 2)
@@ -58,7 +58,7 @@ Item {
     Text {
       anchors.centerIn: parent
       text: root.available ? root.percent + "%" : "—"
-      color: root.available ? root.theme.primary : root.theme.textMuted
+      color: root.available ? root.theme.accent : root.theme.textMuted
       font.pixelSize: 18
       font.weight: Font.DemiBold
     }

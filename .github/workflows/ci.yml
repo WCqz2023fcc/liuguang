@@ -52,13 +52,24 @@ jobs:
       - name: Install build tools and Qt 6
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build qt6-declarative-dev \
+          sudo apt-get install -y cmake ninja-build python3-venv qt6-declarative-dev \
             qml6-module-qtquick qml6-module-qtquick-controls \
             qml6-module-qtquick-layouts qml6-module-qtquick-window \
-            qml6-module-qtquick-dialogs
+            qml6-module-qtquick-dialogs libgl1 libegl1 libxkbcommon-x11-0 \
+            libxcb-cursor0
+      - name: Install Qt 6.10.2 SDK (QtQuick.Effects / MultiEffect)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aqt-venv"
+          "$RUNNER_TEMP/aqt-venv/bin/pip" install aqtinstall
+          "$RUNNER_TEMP/aqt-venv/bin/aqt" install-qt linux desktop 6.10.2 linux_gcc_64 \
+            -O "$RUNNER_TEMP/qt"
       - name: Build GUI
+        env:
+          CMAKE_PREFIX_PATH: ${{ runner.temp }}/qt/6.10.2/gcc_64
         run: |
           cmake --preset gui
           cmake --build --preset gui
       - name: Offscreen GUI smoke
+        env:
+          LD_LIBRARY_PATH: ${{ runner.temp }}/qt/6.10.2/gcc_64/lib
         run: ./scripts/gui-smoke.sh

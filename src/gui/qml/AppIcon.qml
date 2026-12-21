@@ -6,7 +6,7 @@ Canvas {
   id: root
 
   required property string name
-  property color color: "#5C6B82"
+  property color color: "#B8C7E6"
   property bool filled: false
   property real strokeWidth: 1.7
 

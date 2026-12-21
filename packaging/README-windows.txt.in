@@ -1,0 +1,43 @@
+流光 Liuguang @FT_VERSION@ - Flashtool (Windows x86_64)
+=======================================================
+
+This package contains:
+  ft.exe                 CLI (device listing, wait, getvar, guarded flash/erase/reboot,
+                         backup/verify/restore)
+  ft-gui.exe             Qt 6 Quick / QML GUI (embedded Liuguang icon)
+  Qt 6 DLLs, plugins and QML modules
+  tools\platform-tools\windows\
+                         bundled adb.exe, fastboot.exe and required adb DLLs
+                         (@PLATFORM_TOOLS_VERSION@)
+  licenses\              LGPLv3, MIT, NOTICE and platform-tools license data
+
+Quick start:
+  ft-gui.exe
+  ft.exe --help
+  ft.exe devices --json
+  ft.exe reboot system --serial SERIAL --yes-i-know
+
+The bundled adb/fastboot are found automatically relative to the executable.
+Users do not need to install platform-tools. Explicit --adb-path/--fastboot-path,
+FT_PLATFORM_TOOLS_DIR and PATH remain available as overrides.
+
+Qt runtime:
+  Built with Qt @QT_VERSION@ MinGW SDK. Qt is dynamically linked; the bundled Qt
+  DLLs, plugins and QML modules can be replaced with compatible versions
+  (LGPLv3). See licenses\LGPL-3.0.txt and licenses\Qt-README.md.
+
+Safety:
+  flash/erase/restore/reboot require explicit confirmation. EDL (9008) is not
+  supported because entry commands differ by device model and SoC.
+
+Platform notes:
+  Cross-compiled on Linux with MinGW-w64 (POSIX threads) and the
+  Qt @QT_VERSION@ MinGW SDK; Qt runtime deployment uses windeployqt. Windows
+  packaging validation ran under Wine (CLI plus an offscreen GUI demo
+  screenshot). Native Windows GUI testing and real-device USB testing remain
+  pending and must be verified on Windows with real platform-tools and a
+  connected Android device.
+
+Headless check (the qoffscreen platform plugin is included):
+  set QT_QPA_PLATFORM=offscreen
+  ft-gui.exe --demo --screenshot C:\path\ft.png

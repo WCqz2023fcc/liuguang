@@ -53,6 +53,11 @@ Popup {
     root.close()
   }
 
+  function _isReboot() {
+    return root.request &&
+        (root.request.operation === "reboot" || root.request.operation === "fastboot")
+  }
+
   contentItem: ColumnLayout {
     spacing: 12
 
@@ -64,7 +69,7 @@ Popup {
         Layout.preferredWidth: 36
         Layout.preferredHeight: 36
         radius: 10
-        color: "#FFF5E7"
+        color: root.theme.warningSoft
         Layout.alignment: Qt.AlignTop
 
         AppIcon {
@@ -88,7 +93,8 @@ Popup {
           Layout.fillWidth: true
         }
         Text {
-          text: "此操作会写入设备，必须显式确认"
+          text: root._isReboot() ? "此操作会重启设备，必须显式确认"
+                                 : "此操作会写入设备，必须显式确认"
           color: root.theme.textMuted
           font.pixelSize: root.theme.fontTiny
         }
@@ -136,7 +142,7 @@ Popup {
       Layout.fillWidth: true
       implicitHeight: riskColumn.implicitHeight + 24
       radius: 8
-      color: "#F9FBFE"
+      color: root.theme.field
       border.width: 1
       border.color: root.theme.border
 
@@ -216,7 +222,8 @@ Popup {
     }
 
     Text {
-      text: "确认令牌绑定当前目标序列号、分区与镜像指纹；写入前会重新预检，设备或文件发生变化会导致校验失败。"
+      text: root.request.note ? root.request.note
+            : "确认令牌绑定当前目标序列号、分区与镜像指纹，写入前会重新预检，设备或文件发生变化会导致校验失败"
       color: root.theme.textMuted
       font.pixelSize: root.theme.fontTiny
       wrapMode: Text.WordWrap

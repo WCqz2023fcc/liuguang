@@ -111,7 +111,14 @@ core::Result<StorageMetrics> parse_df_storage(std::string_view output) {
       continue;
     }
     const auto tokens = core::split_whitespace(trimmed);
-    if (tokens.size() < 6U || tokens[5] != "/data" || tokens[4].back() != '%') {
+    if (tokens.size() < 6U || tokens[4].back() != '%') {
+      continue;
+    }
+    // Some Android releases resolve /data to a per-user bind mount and print
+    // /data/user/0 as the mount point. Accept both the exact mount and its
+    // per-user children instead of dropping the only usable df row.
+    const std::string_view mount_point = tokens[5];
+    if (mount_point != "/data" && !mount_point.starts_with("/data/")) {
       continue;
     }
     const auto total_kib = parse_u64(tokens[1]);
@@ -142,7 +149,8 @@ core::Result<StorageMetrics> parse_df_storage(std::string_view output) {
     metrics.used_percent = rounded_percent(*used_bytes, *total_bytes);
     return metrics;
   }
-  return parse_error("df: no /data row with numeric 1K-block columns found", output);
+  return parse_error("df: no /data or /data/... row with numeric 1K-block columns found",
+                     output);
 }
 
 core::Result<MemoryMetrics> parse_meminfo(std::string_view output) {

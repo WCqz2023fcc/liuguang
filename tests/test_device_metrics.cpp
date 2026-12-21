@@ -23,6 +23,45 @@ TEST(DeviceMetricsParser, DfParsesDataRow) {
   EXPECT_EQ(result.value().used_percent, 50);
 }
 
+TEST(DeviceMetricsParser, DfParsesRealAliothUserMount) {
+  const auto result =
+      domain::parse_df_storage(read_fixture("device_metrics_df_alioth.txt"));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_EQ(result.value().total_bytes, KiB(236378076));
+  EXPECT_EQ(result.value().used_bytes, KiB(32755840));
+  EXPECT_EQ(result.value().available_bytes, KiB(203491164));
+  EXPECT_EQ(result.value().used_percent, 14);
+}
+
+TEST(DeviceMetricsParser, ParsesRealAliothMetricsFormats) {
+  const auto memory =
+      domain::parse_meminfo(read_fixture("device_metrics_meminfo_alioth.txt"));
+  ASSERT_TRUE(memory.ok()) << memory.error().message;
+  EXPECT_EQ(memory.value().total_bytes, KiB(11783380));
+  EXPECT_EQ(memory.value().available_bytes, KiB(8315812));
+  EXPECT_EQ(memory.value().used_percent, 29);
+
+  const auto battery =
+      domain::parse_battery_dumpsys(read_fixture("device_metrics_battery_alioth.txt"));
+  ASSERT_TRUE(battery.ok()) << battery.error().message;
+  EXPECT_EQ(battery.value().percent, 80);
+  ASSERT_TRUE(battery.value().temperature_c.has_value());
+  EXPECT_NEAR(*battery.value().temperature_c, 29.0, 1e-9);
+
+  const auto cpu =
+      domain::parse_cpu_frequencies(read_fixture("device_metrics_cpu_alioth.txt"));
+  ASSERT_TRUE(cpu.ok()) << cpu.error().message;
+  ASSERT_EQ(cpu.value().size(), 8U);
+  EXPECT_EQ(cpu.value()[0].core, 0);
+  EXPECT_EQ(cpu.value()[0].current_mhz, 1805);
+  EXPECT_EQ(cpu.value()[0].max_mhz, 1805);
+  EXPECT_EQ(cpu.value()[1].current_mhz, 1517);
+  EXPECT_EQ(cpu.value()[1].percent, 84);
+  EXPECT_EQ(cpu.value()[7].current_mhz, 845);
+  EXPECT_EQ(cpu.value()[7].max_mhz, 3187);
+  EXPECT_EQ(cpu.value()[7].percent, 27);
+}
+
 TEST(DeviceMetricsParser, DfRejectsMissingDataRow) {
   const auto result = domain::parse_df_storage(
       "Filesystem 1K-blocks Used Available Use% Mounted on\n");

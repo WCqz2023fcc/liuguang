@@ -22,9 +22,9 @@ TextField {
 
   background: Rectangle {
     radius: root.theme.controlRadius
-    color: root.enabled ? root.theme.field : "#F0F3F8"
+    color: root.enabled ? root.theme.field : root.theme.fieldDisabled
     border.width: root.activeFocus ? 1.4 : 1
-    border.color: root.invalid ? root.theme.error : root.activeFocus ? root.theme.primary
+    border.color: root.invalid ? root.theme.error : root.activeFocus ? root.theme.accent
                                                                       : root.theme.fieldBorder
     Behavior on border.color { ColorAnimation { duration: 100 } }
   }

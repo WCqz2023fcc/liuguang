@@ -8,7 +8,7 @@ Card {
   required property string label
   required property string value
   property color valueColor: theme.text
-  property color iconColor: theme.primary
+  property color iconColor: theme.accent
 
   implicitHeight: 76
 

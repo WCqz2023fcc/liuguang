@@ -14,6 +14,16 @@ ComboBox {
   bottomPadding: 0
   font.pixelSize: theme.fontBody
   hoverEnabled: true
+  palette.window: theme.dialog
+  palette.windowText: theme.text
+  palette.base: theme.field
+  palette.text: theme.text
+  palette.button: theme.field
+  palette.buttonText: theme.text
+  palette.highlight: theme.primary
+  palette.highlightedText: theme.textOnPrimary
+  palette.mid: theme.border
+  palette.dark: theme.accent
 
   contentItem: Text {
     leftPadding: 0
@@ -27,9 +37,9 @@ ComboBox {
 
   background: Rectangle {
     radius: root.theme.controlRadius
-    color: root.enabled ? root.theme.field : "#F0F3F8"
+    color: root.enabled ? root.theme.field : root.theme.fieldDisabled
     border.width: root.activeFocus || root.popup.visible ? 1.2 : 1
-    border.color: root.activeFocus || root.popup.visible ? root.theme.primary
+    border.color: root.activeFocus || root.popup.visible ? root.theme.accent
                                                           : root.theme.fieldBorder
     Behavior on border.color { ColorAnimation { duration: 100 } }
   }
@@ -51,7 +61,7 @@ ComboBox {
 
     contentItem: Text {
       text: root.textAt(index)
-      color: item.highlighted ? root.theme.primary : root.theme.text
+      color: item.highlighted ? root.theme.accent : root.theme.text
       font.pixelSize: root.theme.fontBody
       verticalAlignment: Text.AlignVCenter
       elide: Text.ElideRight

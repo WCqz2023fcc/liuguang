@@ -1,0 +1,16 @@
+Qt @QT_VERSION@
+===============
+
+This distribution includes Qt @QT_VERSION@ (Qt Core, GUI, QML, Quick, Quick
+Controls, Quick Dialogs, Quick Layouts, Network, SVG and related runtime
+modules) as dynamically linked libraries.
+
+Copyright (c) The Qt Company Ltd. and other contributors.
+Upstream: https://www.qt.io/ and https://download.qt.io/
+License: GNU Lesser General Public License version 3 (LGPLv3); see
+licenses/LGPL-3.0.txt.
+
+Qt is used under LGPLv3 with dynamic linking. The Qt libraries and QML modules
+are shipped as separate dynamic libraries/plugins so they can be replaced.
+Qt's own license/copyright information from the distribution is included in
+licenses/qt-distribution/ when available.

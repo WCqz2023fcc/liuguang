@@ -11,7 +11,7 @@ Window {
   height: startupHeight > 0 ? startupHeight : 800
   minimumWidth: 1080
   minimumHeight: 700
-  title: "ft 工具箱"
+  title: "流光 Liuguang"
   color: "transparent"
   flags: Qt.Window | Qt.FramelessWindowHint
 
@@ -27,6 +27,9 @@ Window {
   readonly property bool initialLoadFinished: backend.initialLoadFinished
   property bool smokeDone: false
   property string activeNav: "overview"
+  readonly property Item backdropItem: backdrop
+  readonly property var uiTheme: theme
+  readonly property var uiBackend: backend
 
   Theme { id: theme }
   AppBackend {
@@ -44,7 +47,7 @@ Window {
     if (backend.busy && !startupHeadless) {
       close.accepted = false
       closeBlockedDialog.showMessage("操作进行中",
-                                     "请等待当前操作完成后再关闭窗口，避免刷写或备份被中断。",
+                                     "请等待当前操作完成后再关闭窗口，避免刷写或备份被中断",
                                      "warning")
     }
   }
@@ -52,23 +55,9 @@ Window {
   function handleNav(key) {
     if (backend.busy)
       return
-    if (key === "overview") {
-      activeNav = "overview"
-      return
-    }
-    if (key === "logs") {
-      activeNav = "logs"
-      logDialog.open()
-      return
-    }
-    if (key === "about") {
-      activeNav = "about"
-      aboutDialog.open()
-      return
-    }
-    if (["flash", "erase", "backup", "verify", "restore", "getvar", "wait"].indexOf(key) >= 0) {
+    if (["overview", "flash", "erase", "backup", "verify", "restore", "getvar", "wait",
+         "logs", "about"].indexOf(key) >= 0) {
       activeNav = key
-      operationDialog.openFor(key)
     }
   }
 
@@ -87,6 +76,49 @@ Window {
       backend.readGetvar(request.variable)
     else if (request.kind === "wait")
       backend.waitForState(request.waitState, request.timeoutSeconds)
+
+    // Do not unload the operation page while its button signal is still on
+    // the call stack. Move back to the dashboard after the event loop turn.
+    Qt.callLater(function() { root.activeNav = "overview" })
+  }
+
+  Component {
+    id: dashboardComponent
+    Dashboard {
+      theme: root.uiTheme
+      backend: root.uiBackend
+      backdropItem: root.backdropItem
+    }
+  }
+
+  Component {
+    id: operationPageComponent
+    OperationPage {
+      theme: root.uiTheme
+      backend: root.uiBackend
+      backdropItem: root.backdropItem
+      kind: root.activeNav
+      onSubmitted: function(request) { root.submitOperation(request) }
+      onCancelRequested: Qt.callLater(function() { root.activeNav = "overview" })
+    }
+  }
+
+  Component {
+    id: logPageComponent
+    LogPage {
+      theme: root.uiTheme
+      backend: root.uiBackend
+      backdropItem: root.backdropItem
+    }
+  }
+
+  Component {
+    id: aboutPageComponent
+    AboutPage {
+      theme: root.uiTheme
+      backend: root.uiBackend
+      backdropItem: root.backdropItem
+    }
   }
 
   Connections {
@@ -114,17 +146,22 @@ Window {
     color: theme.backgroundFallback
     clip: true
 
-    Image {
+    Item {
+      id: backdrop
       anchors.fill: parent
-      source: "qrc:/assets/background.png"
-      fillMode: Image.PreserveAspectCrop
-      asynchronous: false
-      cache: true
-      smooth: true
-    }
-    Rectangle {
-      anchors.fill: parent
-      color: theme.scrim
+
+      Image {
+        anchors.fill: parent
+        source: "qrc:/assets/background.png"
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: false
+        cache: true
+        smooth: true
+      }
+      Rectangle {
+        anchors.fill: parent
+        color: theme.scrim
+      }
     }
 
     ColumnLayout {
@@ -160,6 +197,7 @@ Window {
           Layout.fillHeight: true
           theme: theme
           backend: backend
+          backdropItem: root.backdropItem
           activeKey: root.activeNav
           onActionTriggered: function(key) { root.handleNav(key) }
         }
@@ -168,10 +206,18 @@ Window {
           Layout.fillWidth: true
           Layout.fillHeight: true
 
-          Dashboard {
+          Loader {
+            id: mainLoader
             anchors.fill: parent
-            theme: theme
-            backend: backend
+            sourceComponent: {
+              if (root.activeNav === "overview")
+                return dashboardComponent
+              if (root.activeNav === "logs")
+                return logPageComponent
+              if (root.activeNav === "about")
+                return aboutPageComponent
+              return operationPageComponent
+            }
           }
         }
       }
@@ -282,7 +328,7 @@ Window {
       radius: frame.radius
       color: "transparent"
       border.width: 1
-      border.color: "#A6FFFFFF"
+      border.color: theme.border
       visible: root.visibility !== Window.Maximized
       z: 200
     }
@@ -292,7 +338,7 @@ Window {
       anchors.fill: parent
       anchors.topMargin: titleBar.height
       anchors.bottomMargin: statusBar.height
-      color: "#1AFFFFFF"
+      color: theme.overlay
       visible: backend.busy
       z: 80
 
@@ -328,7 +374,7 @@ Window {
             AppIcon {
               id: busySpinner
               name: "refresh"
-              color: theme.primary
+              color: theme.accent
               Layout.preferredWidth: 18
               Layout.preferredHeight: 18
               Layout.alignment: Qt.AlignVCenter
@@ -358,7 +404,7 @@ Window {
             Layout.fillWidth: true
             Layout.preferredHeight: 4
             radius: 2
-            color: "#E4ECF7"
+            color: theme.track
             clip: true
 
             Rectangle {
@@ -366,7 +412,7 @@ Window {
               width: 86
               height: 4
               radius: 2
-              color: theme.primary
+              color: theme.accent
 
               NumberAnimation on x {
                 from: -busyThumb.width
@@ -387,17 +433,6 @@ Window {
           }
         }
       }
-    }
-  }
-
-  OperationDialog {
-    id: operationDialog
-    theme: theme
-    backend: backend
-    onSubmitted: function(request) { root.submitOperation(request) }
-    onClosed: {
-      if (root.activeNav === operationDialog.kind)
-        root.activeNav = "overview"
     }
   }
 
@@ -422,23 +457,4 @@ Window {
     theme: theme
   }
 
-  LogDialog {
-    id: logDialog
-    theme: theme
-    backend: backend
-    onClosed: {
-      if (root.activeNav === "logs")
-        root.activeNav = "overview"
-    }
-  }
-
-  AboutDialog {
-    id: aboutDialog
-    theme: theme
-    backend: backend
-    onClosed: {
-      if (root.activeNav === "about")
-        root.activeNav = "overview"
-    }
-  }
 }

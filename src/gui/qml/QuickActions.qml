@@ -37,7 +37,7 @@ Card {
         Item { Layout.fillWidth: true }
         Text {
           visible: !root.backend.demo
-          text: "当前仅 Fastboot 已接入服务层"
+          text: "重启需确认 · EDL 不支持"
           color: root.theme.textMuted
           font.pixelSize: root.theme.fontTiny
         }
@@ -105,7 +105,7 @@ Card {
       }
 
       Text {
-        text: "刷入、擦除与恢复会先执行预检，并在风险确认后才写入设备。"
+        text: "刷入、擦除与恢复会先执行预检，并在风险确认后才写入设备，重启同样需要确认"
         color: root.theme.textMuted
         font.pixelSize: root.theme.fontTiny
         elide: Text.ElideRight

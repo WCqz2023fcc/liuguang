@@ -18,4 +18,8 @@ Quick, QML and Qt Concurrent. The presentation layer is QML (Qt Quick Controls
 Release distributions that include `ft-gui` must ship the LGPLv3 text, the Qt
 copyright/license notices from the Qt distribution, and must keep Qt as
 replaceable dynamic libraries. They must also ship the QML modules the UI
-imports. The actual release packaging step is still to be implemented.
+imports. `scripts/package-linux.sh` and `scripts/package-windows.sh` produce
+release archives under the gitignored `dist/` directory with those Qt runtime
+libraries, QML modules and notices, together with bundled `adb`/`fastboot`.
+The Linux package also records the Ubuntu Qt copyright files; the Windows
+package includes the Qt SDK SPDX/SBOM license files.

@@ -31,7 +31,7 @@ Rectangle {
       Layout.alignment: Qt.AlignVCenter
     }
     Text {
-      text: "ft v" + root.backend.version
+      text: "流光 v" + root.backend.version
       color: root.theme.textSecondary
       font.pixelSize: root.theme.fontTiny
       Layout.alignment: Qt.AlignVCenter
@@ -46,7 +46,7 @@ Rectangle {
       Layout.preferredWidth: 6
       Layout.preferredHeight: 6
       radius: 3
-      color: root.backend.busy ? root.theme.primary
+      color: root.backend.busy ? root.theme.accent
                                : root.theme.toneColor(root.backend.connectionTone)
       Layout.alignment: Qt.AlignVCenter
     }
@@ -71,7 +71,7 @@ Rectangle {
         id: demoLabel
         anchors.centerIn: parent
         text: "演示数据"
-        color: root.theme.primary
+        color: root.theme.accent
         font.pixelSize: 10
         font.weight: Font.Medium
       }

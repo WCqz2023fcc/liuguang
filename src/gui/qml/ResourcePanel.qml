@@ -113,14 +113,14 @@ Card {
             Layout.fillWidth: true
             Layout.preferredHeight: 4
             radius: 2
-            color: "#E4ECF7"
+            color: root.theme.track
             Layout.alignment: Qt.AlignVCenter
 
             Rectangle {
               width: Math.max(4, parent.width * Math.min(100, modelData.percent) / 100)
               height: parent.height
               radius: 2
-              color: root.theme.primary
+              color: root.theme.accent
             }
           }
           Text {

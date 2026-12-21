@@ -40,16 +40,16 @@ Popup {
       return root.theme.warning
     if (root.tone === "success")
       return root.theme.success
-    return root.theme.primary
+    return root.theme.accent
   }
 
   function _toneBackground() {
     if (root.tone === "error")
-      return "#FDEDED"
+      return root.theme.errorSoft
     if (root.tone === "warning")
-      return "#FFF5E7"
+      return root.theme.warningSoft
     if (root.tone === "success")
-      return "#EAF8F1"
+      return root.theme.successSoft
     return root.theme.primarySoft
   }
 
@@ -66,7 +66,7 @@ Popup {
   function showError(error) {
     root.tone = "error"
     root.heading = error.title && error.title.length > 0 ? error.title : "操作失败"
-    root.bodyText = error.message ? error.message : "发生了未知错误。"
+    root.bodyText = error.message ? error.message : "发生了未知错误"
     root.hintText = error.hint ? error.hint : ""
     var lines = []
     if (error.code)
@@ -146,7 +146,7 @@ Popup {
 
       AppIcon {
         name: "info"
-        color: root.theme.primary
+        color: root.theme.accent
         Layout.preferredWidth: 15
         Layout.preferredHeight: 15
         Layout.alignment: Qt.AlignTop
@@ -175,6 +175,8 @@ Popup {
         readOnly: true
         selectByMouse: true
         color: root.theme.textSecondary
+        selectionColor: root.theme.primary
+        selectedTextColor: root.theme.textOnPrimary
         font.family: "monospace"
         font.pixelSize: 11
         wrapMode: TextEdit.WrapAnywhere
@@ -184,7 +186,7 @@ Popup {
         bottomPadding: 9
         background: Rectangle {
           radius: 6
-          color: "#F6F9FD"
+          color: root.theme.field
           border.width: 1
           border.color: root.theme.border
         }

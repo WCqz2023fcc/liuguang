@@ -1,21 +1,87 @@
-# ft — Android Flashing Tool
+# 流光 Liuguang — Flashtool
+
+[English](README.en.md) | 简体中文
 
 C++20 CLI core for calling `adb` / `fastboot` safely: device observation, state/selection,
-`getvar`, guarded `flash`/`erase`, backup, verify and restore. The core is UI-independent and is
-also linked by the Qt 6 Quick / QML GUI.
+`getvar`, guarded `flash`/`erase`, guarded `reboot`, backup, verify and restore. The core is
+UI-independent and is also linked by the Qt 6 Quick / QML GUI.
 
-当前进度：M0–M9 已完成；M10 进行中。M9 已把 GUI 呈现层从 Qt Widgets 切换为
-Qt Quick / QML；M10 第 1 项已完成——live 模式在 ADB `device` 状态的设备上通过
-`adb shell` 采集内部存储、运行内存、电池与 CPU 频率。快捷重启入口、Windows Qt Quick
-构建与发布打包待后续。完整测试与平台状态见 [docs/roadmap.md](docs/roadmap.md)。
+应用名为 **流光**（英文名 Liuguang / Flashtool），CLI 与 GUI 可执行文件仍沿用
+`ft` / `ft-gui` 名称；发布包、窗口标题、Linux desktop 入口、应用图标与关于页使用流光品牌。
+
+当前进度：M0–M10 已完成，并补充了 ADB 系统与硬件详情、侧栏整页导航和深色玻璃界面。
+M10 包含 live 设备数据采集、快捷重启接入真实服务与确认
+（EDL 明确不支持），以及 Linux 原生和 Windows MinGW 交叉的 Qt Quick 发布构建与一键包。
+发布包内置 `adb`/`fastboot`、Qt 运行库与 QML 模块。Linux 真机重启验证通过；Windows
+交叉构建、Wine CLI 冒烟与 offscreen GUI 冒烟通过，Windows 真机 GUI / USB 测试标记为待验证。
+当前 POSIX 测试 289 项。完整测试与平台状态见 [docs/roadmap.md](docs/roadmap.md)。
 
 ## 使用
 
-发布目标是 **单文件 / 一键包、开箱即用**。发布包会内置 `adb` / `fastboot`，或首次运行时自动
-下载到用户缓存；普通用户无需安装、查找或手动下载 platform-tools。写入设备前仍必须阅读界面
-上的风险提示并显式确认。
+发布形态是 **一键包、开箱即用**。发布包内置 `adb` / `fastboot`、Qt 运行库与 QML 模块；
+普通用户无需安装、查找或手动下载 platform-tools。写入设备或重启前仍必须阅读界面上的风险
+提示并显式确认。
 
-当前仓库尚未生成发布包；以下章节仅用于从源码构建和开发验证。
+执行 `./scripts/package-release.sh` 会在 `dist/` 生成：
+
+```text
+dist/liuguang-<version>-linux-x86_64.tar.gz
+dist/liuguang-<version>-windows-x86_64.zip
+```
+
+两个包都包含 CLI `ft`、Qt Quick GUI、内置 platform-tools、Qt 运行库/QML 模块以及
+`licenses/` 许可证和 notices。Linux 包另外包含 `share/applications/liuguang.desktop` 和
+`share/icons/hicolor/` 下 16/32/48/128/256/512 px 的流光图标。
+
+Linux 包解压后如需桌面入口，把包的 `bin/` 加入 `PATH`，再执行：
+
+```bash
+install -Dm644 share/applications/liuguang.desktop \
+  ~/.local/share/applications/liuguang.desktop
+cp -r share/icons/hicolor ~/.local/share/icons/
+```
+
+desktop 文件使用 `Exec=ft-gui`、`Icon=liuguang` 与 `StartupWMClass=liuguang`。
+
+## 发布构建与打包
+
+Linux 原生打包需要 Qt 6.5+（含 QtQuick.Effects；本环境为 Qt 6.10.2）：
+
+```bash
+cmake --preset release-gui
+cmake --build --preset release-gui
+./scripts/package-linux.sh
+```
+
+Windows Qt Quick 交叉构建与打包需要 Qt 6.10.2 的 Windows MinGW SDK 和同版本 Linux
+主机 Qt SDK。可用 `aqtinstall` 获取到被忽略的 `build/` 下：
+
+```bash
+python3 -m venv build/aqt-venv
+build/aqt-venv/bin/pip install aqtinstall
+build/aqt-venv/bin/aqt install-qt windows desktop 6.10.2 win64_mingw -O build/qt6-mingw
+build/aqt-venv/bin/aqt install-qt linux desktop 6.10.2 linux_gcc_64 -O build/qt6-host-linux
+export QT_MINGW_DIR="$PWD/build/qt6-mingw/6.10.2/mingw_64"
+export QT_HOST_DIR="$PWD/build/qt6-host-linux/6.10.2/gcc_64"
+# 若 MinGW 编译器不在 PATH 中（本项目本地工具链位于 build/mingw64/usr/bin）：
+export PATH="$PWD/build/mingw64/usr/bin:$PATH"
+cmake --preset windows-gui
+cmake --build --preset windows-gui
+./scripts/package-windows.sh
+```
+
+`package-linux.sh` / `package-windows.sh` 会自动查找上述默认 SDK 路径；也可用
+`QT_MINGW_DIR`、`QT_HOST_DIR`（Windows）或 `QMAKE6`（Linux）显式指定。Windows 打包在
+Wine 下调用 `windeployqt.exe` 部署 Qt DLL、插件、QML 模块与 MinGW 运行库。两个打包脚本
+都会执行打包后冒烟：Linux 验证包内 `ft` 解析到内置 tools，并用 offscreen 平台运行 GUI
+冒烟；Windows 在 Wine 下验证 `ft.exe`、内置 tools 路径和 `ft-gui.exe` 的 offscreen
+demo 截图。
+
+平台说明：Linux 发布包在 Ubuntu 26.04 + 系统 Qt 6.10.2 上构建，包内携带 Qt 与非系统
+运行库，glibc、libstdc++/libgcc、显卡驱动及 X11/Wayland 系统库由宿主提供。Windows 包
+在 Linux 上使用 MinGW-w64 GCC 13.1.0（POSIX 线程模型）交叉编译，Qt DLL 由 windeployqt
+部署；**Windows 原生 GUI 与真机 USB 交互仍需在 Windows 环境验证**，本轮只在 Wine 下
+完成 CLI 与 offscreen GUI 冒烟。
 
 ## 开发构建
 
@@ -35,46 +101,79 @@ cmake --build --preset windows-mingw
 ./scripts/wine-smoke.sh         # 需要 wine64；只验证 CLI/进程层
 ```
 
-完整的 GoogleTest 套件仍依赖 POSIX shell 测试夹具；Windows 使用专用冒烟测试。真实
+Windows Qt Quick GUI 的交叉构建使用 `windows-gui` preset（见“发布构建与打包”）。完整
+的 GoogleTest 套件仍依赖 POSIX shell 测试夹具；Windows 使用专用冒烟测试。真实
 adb/fastboot 的 USB 设备交互需要在 Windows 环境做真机验证。
 
 ### Linux Qt 6 Quick/QML GUI（M9）
 
-需要 Qt 6 Quick / Qml / Concurrent 开发包和 QML 运行时模块（Ubuntu 可安装
-`qt6-declarative-dev`、`qml6-module-qtquick`、`qml6-module-qtquick-controls`、
-`qml6-module-qtquick-layouts`、`qml6-module-qtquick-window`、
-`qml6-module-qtquick-dialogs`，或通过 `CMAKE_PREFIX_PATH` 指向 Qt 6 安装目录）：
+需要 Qt 6.5+（Qt Quick / Qml / Concurrent 与 `QtQuick.Effects` / MultiEffect）。Ubuntu
+24.04 的 apt Qt 6.4 不包含 MultiEffect；本项目 CI 使用 `aqtinstall` 安装 Qt 6.10.2
+主机 SDK。若系统 Qt 低于 6.5，可先安装 SDK（若系统 Qt 已满足，可直接跳到配置）：
 
 ```bash
+python3 -m venv build/aqt-venv
+build/aqt-venv/bin/pip install aqtinstall
+build/aqt-venv/bin/aqt install-qt linux desktop 6.10.2 linux_gcc_64 -O build/qt6-host-linux
+```
+
+```bash
+# 系统 Qt 已为 6.5+ 时：
 cmake --preset gui
+# 或使用上面安装的 Qt 6.10.2 SDK：
+# cmake --preset gui -DCMAKE_PREFIX_PATH="$PWD/build/qt6-host-linux/6.10.2/gcc_64"
+
 cmake --build --preset gui
-./scripts/gui-smoke.sh          # offscreen 冒烟：devices/getvar/wait/指标采集 + demo 壳截图
+./scripts/gui-smoke.sh          # offscreen 冒烟：devices/getvar/wait/指标/设备详情/快捷重启 + demo 壳截图
 ./build/gui/ft-gui --demo       # 假数据壳：评审布局与主题，不调用 services
 ./build/gui/ft-gui              # 实时模式：调用 services 并使用真实设备
 
-# 若 Qt 6 不在系统默认搜索路径：
-cmake --preset gui -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64
+# 指向其它 Qt 6.5+ 安装目录：
+cmake --preset gui -DCMAKE_PREFIX_PATH=/path/to/Qt/6.5/gcc_64
 ```
 
-![ft Qt Quick/QML 壳界面（演示数据）](docs/images/m9-demo.png)
+与发布态对应的 Linux Release GUI preset 是 `release-gui`；发布打包见上文。
+
+![流光 Qt Quick/QML 界面（演示数据，深色毛玻璃）](docs/images/m9-demo.png)
 
 QML 界面通过 `qmlRegisterType` 注册的 C++ 后端（`AppBackend` / `DeviceListModel`）直接调用
 `ft_core` 与 services；不链接 Qt Widgets，不使用 WebView / WebEngine。设备列表、getvar、wait 与
-flash/erase/backup/verify/restore 入口齐全；写入设备的操作（flash/erase/restore）在预检后显示
-目标、风险、镜像指纹，并要求勾选确认后才启用确认按钮。错误、忙碌进度、等待状态和设备切换均
-有界面反馈。
+flash/erase/reboot/backup/verify/restore 入口齐全；写入设备的操作（flash/erase/restore）在
+预检后显示目标、风险、镜像指纹，并要求勾选确认后才启用确认按钮；重启操作同样先预检并要求
+确认。错误、忙碌进度、等待状态和设备切换均有界面反馈。
+
+侧栏的刷写/擦除/备份/校验/恢复/Fastboot 变量/等待设备/运行日志/关于入口在主区域切换
+完整页面（Loader），侧栏选中态随页面变化；风险确认与消息提示仍为弹窗。系统与硬件详情由
+`DeviceInfoService` 通过只读 `adb shell getprop`、`wm size`、`uname -r`、`getenforce`
+填充。界面采用深色玻璃主题：侧栏与主区卡片使用半透明深蓝（`Theme.card` 不透明度约 0.42、
+`Theme.sidebar` 约 0.46）与缓存的背景模糊（`ShaderEffectSource` + `MultiEffect`，
+`blurMax: 26`）；边框为 `rgba(255,255,255,0.15)`，文字为白色/浅蓝，叠在背景上的页面标题
+带半透明深色底。背景图仍铺满、蓝色主色保留；`QtQuick.Effects` 需要 Qt 6.5+。离屏
+`QT_QUICK_BACKEND=software` 不渲染 shader 模糊，桌面硬件场景图（OpenGL/Vulkan）显示毛玻璃。
+窗口标题、Qt 窗口图标与界面标识均使用流光品牌：图标母版在 `assets/icons/`，包含
+16/32/48/128/256/512 px PNG 与 Windows `liuguang.ico`。
+
+关于页列出项目作者 袙褬 与 GitHub 链接、技术栈与开源致谢、赞助支持（支付宝与微信收款码、
+捐赠名单）、版本以及 LGPLv3 / MIT / NOTICE 许可证入口。许可证入口优先打开发布包
+`licenses/` 中的文件，源码构建会回退到 `third_party/` 与 `packaging/` 下的对应文件。
+
+![流光关于页（演示数据）](docs/images/liuguang-about.png)
 
 live 模式选择 ADB 设备后，内部存储 / 运行内存 / 电池电量 / CPU 频率由
-`DeviceMetricsService`（`adb shell`）实时采集并显示在资源区；Fastboot、未授权或没有 ADB
-设备时显示“需 ADB 设备”等明确限制，不使用 demo 数据冒充 live 数据。当前仅“Fastboot”
-快捷操作接入服务层，系统 / FastbootD / Recovery / EDL 仍给出限制提示（`--demo` 中模拟）。
+`DeviceMetricsService`（`adb shell`）实时采集并显示在资源区；系统与硬件详情由
+`DeviceInfoService` 采集品牌、安卓版本、SoC、架构、分辨率、解锁/槽位、构建、SELinux 与
+Bootloader 状态。Fastboot、未授权或没有 ADB 设备时显示“需 ADB 设备”等明确限制，不使用
+demo 数据冒充 live 数据。快捷操作已接入真实
+服务：系统 / Recovery 使用 `adb reboot ...`，Fastboot 继续使用 `DeviceService::enter_fastboot`，
+FastbootD 使用 `fastboot reboot fastboot` 且要求设备已在 fastboot 状态；执行前会检查设备
+状态与唯一选中设备，并弹出风险确认。EDL（9008）入口因机型和 SoC 而异，本工具明确不支持，
+不会假装执行（`--demo` 中也只给出提示）；其他重启在 `--demo` 中确认后模拟完成。
 Qt 6 采用 **LGPLv3 动态链接**；发布包必须附带 LGPLv3 文本与 Qt 声明，并保持可替换 Qt 动态库，
 详见 [third_party/README.md](third_party/README.md)。
 
 ## 开发调试用的 platform-tools
 
-以下内容仅用于从源码运行和测试。**发布包用户无需手动操作**：发布流程会内置 platform-tools，
-或首次运行自动下载到缓存。
+以下内容仅用于从源码运行和测试。**发布包用户无需手动操作**：发布包已经内置 platform-tools。
 
 开发/源码运行时使用项目内固定位置：
 
@@ -116,7 +215,8 @@ CLI/GUI 默认按以下顺序解析每个工具：
 4. `PATH` 中的 `adb` / `fastboot`
 
 测试使用编译出的假工具，不依赖真实 platform-tools。真实设备验收需要自行准备开发用工具
-并遵守设备安全提示；发布包会内置或自动获取，不需要用户执行这一步。
+并遵守设备安全提示；发布包内置 platform-tools，不需要用户执行这一步。发布包内的工具放在
+同样的 `tools/platform-tools/<platform>/` 相对路径，因此运行时查找顺序保持不变。
 
 ## 文档
 

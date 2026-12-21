@@ -27,7 +27,7 @@ Item {
     width: 3
     height: 16
     radius: 1.5
-    color: root.theme.primary
+    color: root.theme.accent
     anchors.left: parent.left
     anchors.leftMargin: 3
     anchors.verticalCenter: parent.verticalCenter
@@ -39,14 +39,14 @@ Item {
     spacing: 9
     AppIcon {
       name: root.iconName
-      color: root.active ? root.theme.primary : root.theme.textSecondary
+      color: root.active ? root.theme.accent : root.theme.textSecondary
       Layout.preferredWidth: 17
       Layout.preferredHeight: 17
       Layout.alignment: Qt.AlignVCenter
     }
     Text {
       text: root.label
-      color: root.active ? root.theme.primary : root.theme.text
+      color: root.active ? root.theme.accent : root.theme.text
       font.pixelSize: root.theme.fontBody
       font.weight: root.active ? Font.DemiBold : Font.Normal
       elide: Text.ElideRight

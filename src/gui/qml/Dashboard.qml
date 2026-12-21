@@ -6,6 +6,7 @@ Item {
 
   required property var theme
   required property var backend
+  property Item backdropItem: null
 
   ColumnLayout {
     anchors.fill: parent
@@ -15,58 +16,70 @@ Item {
     anchors.bottomMargin: 14
     spacing: theme.cardSpacing
 
-    RowLayout {
+    Rectangle {
       Layout.fillWidth: true
-      Layout.preferredHeight: 34
-      spacing: 10
+      Layout.preferredHeight: 44
+      radius: root.theme.radius
+      color: root.theme.headerSurface
+      border.width: 1
+      border.color: root.theme.border
 
-      Text {
-        text: "设备总览"
-        color: root.theme.text
-        font.pixelSize: root.theme.fontTitle
-        font.weight: Font.DemiBold
-      }
-      Text {
-        text: root.backend.hasDevice
-              ? root.backend.selectedModel + " · " + root.backend.selectedStateLabel
-              : (root.backend.deviceCount > 0 ? "请选择目标设备"
-                                              : "连接设备并刷新以读取信息")
-        color: root.theme.textMuted
-        font.pixelSize: root.theme.fontSmall
-        elide: Text.ElideRight
-        Layout.fillWidth: true
-        Layout.leftMargin: 2
-        Layout.alignment: Qt.AlignVCenter
-      }
+      RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 12
+        anchors.rightMargin: 8
+        anchors.topMargin: 5
+        anchors.bottomMargin: 5
+        spacing: 10
 
-      Rectangle {
-        visible: root.backend.demo
-        implicitWidth: demoText.implicitWidth + 18
-        implicitHeight: 24
-        radius: 12
-        color: root.theme.primarySoft
-        border.width: 1
-        border.color: root.theme.primaryLine
-        Layout.alignment: Qt.AlignVCenter
         Text {
-          id: demoText
-          anchors.centerIn: parent
-          text: "演示数据"
-          color: root.theme.primary
-          font.pixelSize: root.theme.fontTiny
-          font.weight: Font.Medium
+          text: "设备总览"
+          color: root.theme.text
+          font.pixelSize: root.theme.fontTitle
+          font.weight: Font.DemiBold
         }
-      }
+        Text {
+          text: root.backend.hasDevice
+                ? root.backend.selectedModel + " · " + root.backend.selectedStateLabel
+                : (root.backend.deviceCount > 0 ? "请选择目标设备"
+                                                : "连接设备并刷新以读取信息")
+          color: root.theme.textSecondary
+          font.pixelSize: root.theme.fontSmall
+          elide: Text.ElideRight
+          Layout.fillWidth: true
+          Layout.leftMargin: 2
+          Layout.alignment: Qt.AlignVCenter
+        }
 
-      FtButton {
-        theme: root.theme
-        Layout.preferredHeight: 34
-        variant: "outline"
-        text: "刷新设备"
-        iconName: "refresh"
-        iconSize: 15
-        enabled: !root.backend.busy
-        onClicked: root.backend.refreshDevices()
+        Rectangle {
+          visible: root.backend.demo
+          implicitWidth: demoText.implicitWidth + 18
+          implicitHeight: 24
+          radius: 12
+          color: root.theme.primarySoft
+          border.width: 1
+          border.color: root.theme.primaryLine
+          Layout.alignment: Qt.AlignVCenter
+          Text {
+            id: demoText
+            anchors.centerIn: parent
+            text: "演示数据"
+            color: root.theme.accent
+            font.pixelSize: root.theme.fontTiny
+            font.weight: Font.Medium
+          }
+        }
+
+        FtButton {
+          theme: root.theme
+          Layout.preferredHeight: 34
+          variant: "outline"
+          text: "刷新设备"
+          iconName: "refresh"
+          iconSize: 15
+          enabled: !root.backend.busy
+          onClicked: root.backend.refreshDevices()
+        }
       }
     }
 
@@ -77,6 +90,7 @@ Item {
 
       DeviceInfoCard {
         theme: root.theme
+        backdropItem: root.backdropItem
         Layout.fillWidth: true
         Layout.preferredHeight: 76
         iconName: "phone"
@@ -85,6 +99,7 @@ Item {
       }
       DeviceInfoCard {
         theme: root.theme
+        backdropItem: root.backdropItem
         Layout.fillWidth: true
         Layout.preferredHeight: 76
         iconName: "code"
@@ -93,6 +108,7 @@ Item {
       }
       DeviceInfoCard {
         theme: root.theme
+        backdropItem: root.backdropItem
         Layout.fillWidth: true
         Layout.preferredHeight: 76
         iconName: "barcode"
@@ -101,6 +117,7 @@ Item {
       }
       DeviceInfoCard {
         theme: root.theme
+        backdropItem: root.backdropItem
         Layout.fillWidth: true
         Layout.preferredHeight: 76
         iconName: "signal"
@@ -119,12 +136,14 @@ Item {
       DetailsCard {
         theme: root.theme
         backend: root.backend
+        backdropItem: root.backdropItem
         Layout.fillWidth: true
         Layout.fillHeight: true
       }
       ResourcePanel {
         theme: root.theme
         backend: root.backend
+        backdropItem: root.backdropItem
         Layout.preferredWidth: 326
         Layout.minimumWidth: 300
         Layout.fillHeight: true
@@ -134,6 +153,7 @@ Item {
     QuickActions {
       theme: root.theme
       backend: root.backend
+      backdropItem: root.backdropItem
       Layout.fillWidth: true
       Layout.preferredHeight: 122
     }

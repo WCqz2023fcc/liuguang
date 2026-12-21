@@ -18,12 +18,16 @@
 
 #include "core/sha256.h"
 #include "domain/command.h"
+#include "domain/device_info.h"
 #include "domain/device_metrics.h"
 #include "domain/device_state.h"
+#include "domain/reboot.h"
 #include "gui/device_list_model.h"
 #include "services/backup_service.h"
+#include "services/device_info_service.h"
 #include "services/device_service.h"
 #include "services/flash_service.h"
+#include "services/reboot_service.h"
 
 namespace ft::gui {
 
@@ -130,6 +134,10 @@ class AppBackend : public QObject {
   // Converts a QML file URL (or a plain path) into a local filesystem path.
   Q_INVOKABLE QString localPath(const QString& value) const;
 
+  // Opens one of the license files shipped with the release package. Source
+  // builds fall back to the files under third_party/ and packaging/.
+  Q_INVOKABLE void openLicense(const QString& file_name);
+
  signals:
   void demoChanged();
   void busyChanged();
@@ -148,16 +156,17 @@ class AppBackend : public QObject {
   void completionMessage(const QString& title, const QString& message, const QString& tone);
 
  private:
-  enum class WriteKind { Flash, Erase, Restore };
+  enum class PendingKind { Flash, Erase, Restore, Reboot, EnterFastboot };
 
-  struct PendingWrite {
-    WriteKind kind = WriteKind::Flash;
+  struct PendingAction {
+    PendingKind kind = PendingKind::Flash;
     std::string serial;
     std::string partition;
     std::filesystem::path image;
     core::FileFingerprint fingerprint;
     bool has_fingerprint = false;
     std::string risk_note;
+    domain::RebootTarget reboot_target = domain::RebootTarget::System;
   };
 
   struct DemoDevice {
@@ -236,7 +245,7 @@ class AppBackend : public QObject {
   void setMetricsPending();
   void updateMetricsForSelectionState();
   void applyMetrics(const domain::DeviceMetrics& metrics);
-  void fetchMetrics(bool finish_initial_load);
+  void fetchAdbData(bool finish_initial_load);
   [[nodiscard]] DeviceRecord recordForGroup(const domain::DeviceGroup& group) const;
 
   void fetchGetvar(const QString& variable, bool manual, bool finish_initial_load);
@@ -246,6 +255,9 @@ class AppBackend : public QObject {
   void smokeReadGetvar();
   void smokeWait();
   void smokeMetrics();
+  void smokeDeviceInfo();
+  void smokeRebootSystem();
+  void smokeRebootFastbootd();
 
   void beginFlashConfirmation(const services::PreparedOperation& prepared,
                               const std::filesystem::path& image_path, const QString& partition);
@@ -254,9 +266,13 @@ class AppBackend : public QObject {
   void beginRestoreConfirmation(const services::VerifyResult& verified,
                                 const services::PreparedOperation& prepared,
                                 const std::filesystem::path& image_path);
+  void beginRebootConfirmation(const services::PreparedReboot& prepared,
+                               domain::RebootTarget target);
   void confirmLiveFlash();
   void confirmLiveErase();
   void confirmLiveRestore();
+  void confirmLiveReboot();
+  void confirmLiveEnterFastboot();
   void appendCompletionLog(const QString& title, const QString& message, const QString& tone);
 
   DeviceListModel* devices_ = nullptr;
@@ -265,6 +281,7 @@ class AppBackend : public QObject {
   bool demo_ = false;
   bool busy_ = false;
   bool smoke_ = false;
+  bool smoke_auto_confirm_ = false;
   bool echo_log_ = false;
   bool initial_load_finished_ = false;
   bool smoke_finished_ = false;
@@ -284,6 +301,8 @@ class AppBackend : public QObject {
 
   QString getvar_serial_;
   std::vector<domain::GetvarEntry> getvar_entries_;
+  QString adb_info_serial_;
+  std::optional<domain::DeviceInfo> adb_info_;
   QVariantList left_details_;
   QVariantList right_details_;
 
@@ -303,7 +322,7 @@ class AppBackend : public QObject {
 
   QStringList log_lines_;
   QString log_text_;
-  std::optional<PendingWrite> pending_;
+  std::optional<PendingAction> pending_;
 };
 
 }  // namespace ft::gui

@@ -6,11 +6,12 @@ Rectangle {
 
   required property var theme
   required property var backend
+  property Item backdropItem: null
   property string activeKey: "overview"
   signal actionTriggered(string key)
 
   width: theme.sidebarWidth
-  color: theme.sidebar
+  color: "transparent"
 
   readonly property var flashItems: [
     { key: "flash", label: "刷入镜像", icon: "flash" },
@@ -26,12 +27,21 @@ Rectangle {
     { key: "about", label: "关于", icon: "info" }
   ]
 
+  GlassBackdrop {
+    anchors.fill: parent
+    backdropItem: root.backdropItem
+    radius: 0
+  }
+  Rectangle {
+    anchors.fill: parent
+    color: root.theme.sidebar
+  }
+
   Rectangle {
     anchors.right: parent.right
     width: 1
     height: parent.height
     color: root.theme.border
-    opacity: 0.8
   }
 
   ColumnLayout {
@@ -58,13 +68,13 @@ Rectangle {
         Layout.fillWidth: true
         Layout.alignment: Qt.AlignVCenter
         Text {
-          text: "ft 工具箱"
+          text: "流光"
           color: root.theme.text
           font.pixelSize: 17
           font.weight: Font.DemiBold
         }
         Text {
-          text: "Android Flashing Tool"
+          text: "Liuguang · Flashtool"
           color: root.theme.textMuted
           font.pixelSize: 10
           elide: Text.ElideRight

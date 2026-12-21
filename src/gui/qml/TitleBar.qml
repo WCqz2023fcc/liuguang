@@ -46,7 +46,7 @@ Rectangle {
       Layout.alignment: Qt.AlignVCenter
     }
     Text {
-      text: "ft 工具箱"
+      text: "流光"
       color: root.theme.text
       font.pixelSize: 14
       font.weight: Font.DemiBold
@@ -63,14 +63,14 @@ Rectangle {
         id: versionText
         anchors.centerIn: parent
         text: "v" + root.backend.version
-        color: root.theme.primary
+        color: root.theme.accent
         font.pixelSize: root.theme.fontTiny
         font.weight: Font.Medium
       }
     }
     Text {
       visible: root.width > 900
-      text: "Android Flashing Tool"
+      text: "Liuguang · Flashtool"
       color: root.theme.textMuted
       font.pixelSize: root.theme.fontTiny
       verticalAlignment: Text.AlignVCenter
@@ -85,7 +85,7 @@ Rectangle {
       implicitWidth: connectionRow.implicitWidth + 20
       implicitHeight: 25
       radius: 12.5
-      color: "#EFFFFFFF"
+      color: root.theme.chip
       border.width: 1
       border.color: root.theme.border
       Layout.alignment: Qt.AlignVCenter

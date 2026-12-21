@@ -30,25 +30,25 @@ Button {
       return down ? theme.primarySoft : hovered ? theme.hover : "transparent"
     }
     if (variant === "outline") {
-      return down ? theme.primarySoft : hovered ? "#F6FAFF" : "#F8FBFF"
+      return down ? theme.primarySoft : hovered ? theme.hover : "transparent"
     }
     if (variant === "danger") {
-      return down ? "#B91C1C" : hovered ? "#E5484D" : theme.error
+      return down ? theme.dangerPressed : hovered ? theme.dangerHover : theme.danger
     }
-    return down ? theme.primaryPressed : hovered ? "#3B76EE" : theme.primary
+    return down ? theme.primaryPressed : hovered ? theme.primaryHover : theme.primary
   }
 
   function _fgColor() {
     if (variant === "primary" || variant === "danger")
       return theme.textOnPrimary
     if (variant === "soft" || variant === "outline")
-      return theme.primary
+      return theme.accent
     return theme.textSecondary
   }
 
   function _borderColor() {
     if (activeFocus)
-      return theme.primary
+      return theme.accent
     if (variant === "outline")
       return theme.primaryLine
     return "transparent"

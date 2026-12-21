@@ -186,6 +186,30 @@ TEST(DeviceMetricsService, SelectsSingleAdbDeviceWithoutSerial) {
   EXPECT_EQ(result.value().serial, "SER123");
 }
 
+TEST(DeviceMetricsService, CollectsRealAliothOutputFormats) {
+  MetricsRunner runner;
+  runner.set_shell_result(ShellKind::Storage,
+                          ok_result(read_fixture("device_metrics_df_alioth.txt")));
+  runner.set_shell_result(ShellKind::Memory,
+                          ok_result(read_fixture("device_metrics_meminfo_alioth.txt")));
+  runner.set_shell_result(ShellKind::Battery,
+                          ok_result(read_fixture("device_metrics_battery_alioth.txt")));
+  runner.set_shell_result(ShellKind::Cpu,
+                          ok_result(read_fixture("device_metrics_cpu_alioth.txt")));
+  services::DeviceMetricsService service(runner.fn());
+
+  const auto result = service.collect(std::string("SER123"), domain::ToolPaths{}, {});
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_EQ(result.value().storage.used_percent, 14);
+  EXPECT_EQ(result.value().memory.used_percent, 29);
+  EXPECT_EQ(result.value().battery.percent, 80);
+  ASSERT_TRUE(result.value().battery.temperature_c.has_value());
+  EXPECT_NEAR(*result.value().battery.temperature_c, 29.0, 1e-9);
+  ASSERT_EQ(result.value().cpu_frequencies.size(), 8U);
+  EXPECT_EQ(result.value().cpu_frequencies[0].current_mhz, 1805);
+  EXPECT_EQ(result.value().cpu_frequencies[7].max_mhz, 3187);
+}
+
 TEST(DeviceMetricsService, RejectsMultipleDevicesWithoutSerial) {
   MetricsRunner runner;
   runner.set_adb_devices(
