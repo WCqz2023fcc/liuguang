@@ -4,9 +4,10 @@ C++20 CLI core for calling `adb` / `fastboot` safely: device observation, state/
 `getvar`, guarded `flash`/`erase`, backup, verify and restore. The core is UI-independent and is
 also linked by the Qt 6 Quick / QML GUI.
 
-当前进度：M0–M9 已完成（M9 为 Linux 验证）；M9 已把 GUI 呈现层从 Qt Widgets 切换为
-Qt Quick / QML，核心 `ft_core` 与 `services` 未改动。完整测试与平台状态见
-[docs/roadmap.md](docs/roadmap.md)。
+当前进度：M0–M9 已完成；M10 进行中。M9 已把 GUI 呈现层从 Qt Widgets 切换为
+Qt Quick / QML；M10 第 1 项已完成——live 模式在 ADB `device` 状态的设备上通过
+`adb shell` 采集内部存储、运行内存、电池与 CPU 频率。快捷重启入口、Windows Qt Quick
+构建与发布打包待后续。完整测试与平台状态见 [docs/roadmap.md](docs/roadmap.md)。
 
 ## 使用
 
@@ -47,7 +48,7 @@ adb/fastboot 的 USB 设备交互需要在 Windows 环境做真机验证。
 ```bash
 cmake --preset gui
 cmake --build --preset gui
-./scripts/gui-smoke.sh          # offscreen 冒烟：devices/getvar/wait + demo 壳截图
+./scripts/gui-smoke.sh          # offscreen 冒烟：devices/getvar/wait/指标采集 + demo 壳截图
 ./build/gui/ft-gui --demo       # 假数据壳：评审布局与主题，不调用 services
 ./build/gui/ft-gui              # 实时模式：调用 services 并使用真实设备
 
@@ -63,8 +64,10 @@ flash/erase/backup/verify/restore 入口齐全；写入设备的操作（flash/e
 目标、风险、镜像指纹，并要求勾选确认后才启用确认按钮。错误、忙碌进度、等待状态和设备切换均
 有界面反馈。
 
-当前实时资源（内部存储 / 运行内存 / 电池电量 / CPU 频率）与除 Fastboot 外的重启目标尚缺
-services 采集/入口：live 下显示“未采集”或限制提示，`--demo` 中用示例数据/模拟操作展示。
+live 模式选择 ADB 设备后，内部存储 / 运行内存 / 电池电量 / CPU 频率由
+`DeviceMetricsService`（`adb shell`）实时采集并显示在资源区；Fastboot、未授权或没有 ADB
+设备时显示“需 ADB 设备”等明确限制，不使用 demo 数据冒充 live 数据。当前仅“Fastboot”
+快捷操作接入服务层，系统 / FastbootD / Recovery / EDL 仍给出限制提示（`--demo` 中模拟）。
 Qt 6 采用 **LGPLv3 动态链接**；发布包必须附带 LGPLv3 文本与 Qt 声明，并保持可替换 Qt 动态库，
 详见 [third_party/README.md](third_party/README.md)。
 

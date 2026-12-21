@@ -37,10 +37,12 @@ add_library(ft_core STATIC
   src/core/sha256.cpp
   src/domain/device.cpp
   src/domain/device_state.cpp
+  src/domain/device_metrics.cpp
   src/domain/command.cpp
   src/domain/output_parser.cpp
   src/services/device_enumerator.cpp
   src/services/device_service.cpp
+  src/services/device_metrics_service.cpp
   src/services/flash_service.cpp
   src/services/backup_service.cpp
   src/services/tool_runner.cpp

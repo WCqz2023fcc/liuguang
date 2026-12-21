@@ -36,6 +36,11 @@ if ! grep -q "Device 'GUIFB' reached 'fastboot'" "${log_file}"; then
   cat "${log_file}" >&2
   exit 1
 fi
+if ! grep -q '^Metrics on GUISERIAL: storage=50% memory=36% battery=76% cpu=8$' "${log_file}"; then
+  echo "gui smoke: live ADB device metrics were not collected" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
 if grep -q '^Error \[' "${log_file}"; then
   echo "gui smoke: an operation reported an error" >&2
   cat "${log_file}" >&2
@@ -66,5 +71,5 @@ if grep -Eq 'ReferenceError|TypeError|QQmlApplicationEngine failed|Binding loop|
   exit 1
 fi
 
-echo "gui smoke: Qt Quick window constructed, listed 2 fake devices, ran getvar and wait"
+echo "gui smoke: Qt Quick window constructed, listed 2 fake devices, ran getvar, wait and metrics"
 echo "gui smoke: demo shell rendered a 1280x800 screenshot"

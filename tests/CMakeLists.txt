@@ -20,6 +20,8 @@ add_executable(ft_tests
   test_device_state.cpp
   test_device_enumerator.cpp
   test_device_service.cpp
+  test_device_metrics.cpp
+  test_device_metrics_service.cpp
   test_cli.cpp
   test_tool_locator.cpp
 )

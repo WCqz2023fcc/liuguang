@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -21,6 +22,7 @@
 #include "core/sha256.h"
 #include "platform/host.h"
 #include "services/backup_service.h"
+#include "services/device_metrics_service.h"
 #include "services/device_service.h"
 #include "services/flash_service.h"
 #include "services/operation_process.h"
@@ -39,6 +41,18 @@ QString text(const std::string& value) { return text(std::string_view(value)); }
 
 QString path_text(const std::filesystem::path& path) {
   return text(platform::path_to_utf8(path));
+}
+
+QString format_gb(std::uint64_t bytes) {
+  constexpr double kGibibyte = 1024.0 * 1024.0 * 1024.0;
+  QString value = QString::number(static_cast<double>(bytes) / kGibibyte, 'f', 2);
+  while (value.endsWith(QLatin1Char('0'))) {
+    value.chop(1);
+  }
+  if (value.endsWith(QLatin1Char('.'))) {
+    value.chop(1);
+  }
+  return value;
 }
 
 std::string bytes(const QString& value) { return value.toUtf8().toStdString(); }
@@ -140,7 +154,14 @@ struct RestorePreparation {
 }  // namespace
 
 AppBackend::AppBackend(QObject* parent)
-    : QObject(parent), devices_(new DeviceListModel(this)) {}
+    : QObject(parent), devices_(new DeviceListModel(this)) {
+  resource_caption_ = QStringLiteral("ADB 设备");
+  resource_hint_ = QStringLiteral(
+      "选择已授权的 ADB 设备后，通过 adb shell 采集内部存储、运行内存、电池和 CPU 频率。");
+  storage_detail_ = QStringLiteral("—");
+  memory_detail_ = QStringLiteral("—");
+  battery_detail_ = QStringLiteral("—");
+}
 
 AppBackend::~AppBackend() = default;
 
@@ -522,6 +543,7 @@ void AppBackend::selectIndex(int index, bool allow_auto_details) {
     index = -1;
   }
   const QString previous_serial = selected_serial_;
+  const bool previous_adb = selected_adb_;
   const QVector<DeviceRecord>& records = devices_->records();
   selected_index_ = index;
   selected_group_.reset();
@@ -534,6 +556,7 @@ void AppBackend::selectIndex(int index, bool allow_auto_details) {
     selected_state_label_ = record.stateLabel;
     selected_tone_ = record.tone;
     selected_fastboot_ = record.fastboot;
+    selected_adb_ = record.stateToken == QStringLiteral("device");
     if (demo_) {
       const DemoDevice& device = demo_devices_[static_cast<std::size_t>(index)];
       left_details_ = device.left_details;
@@ -548,6 +571,7 @@ void AppBackend::selectIndex(int index, bool allow_auto_details) {
     selected_state_label_.clear();
     selected_tone_.clear();
     selected_fastboot_ = false;
+    selected_adb_ = false;
     left_details_.clear();
     right_details_.clear();
   }
@@ -561,10 +585,21 @@ void AppBackend::selectIndex(int index, bool allow_auto_details) {
   } else {
     emit detailsChanged();
   }
+  if (!demo_) {
+    const bool same_adb_device =
+        selected_adb_ && previous_adb && selected_serial_ == previous_serial;
+    if (!same_adb_device) {
+      updateMetricsForSelectionState();
+    }
+  }
   emit selectionChanged();
 
-  if (!demo_ && allow_auto_details && !busy_ && selected_fastboot_) {
-    fetchGetvar(QStringLiteral("all"), false, false);
+  if (!demo_ && allow_auto_details && !busy_) {
+    if (selected_fastboot_) {
+      fetchGetvar(QStringLiteral("all"), false, false);
+    } else if (selected_adb_) {
+      fetchMetrics(false);
+    }
   }
 }
 
@@ -681,13 +716,18 @@ void AppBackend::rebuildDetails() {
 }
 
 void AppBackend::rebuildDemoResources() {
-  resources_available_ = true;
+  storage_available_ = true;
+  memory_available_ = true;
+  battery_available_ = true;
+  cpu_available_ = true;
   storage_percent_ = 66;
   storage_detail_ = QStringLiteral("125.64 / 256 GB");
   memory_percent_ = 68;
   memory_detail_ = QStringLiteral("7.87 / 11.64 GB");
   battery_percent_ = 100;
   battery_detail_ = QStringLiteral("33.9 °C");
+  resource_caption_ = QStringLiteral("示例数据");
+  resource_hint_ = QString();
   cpu_frequencies_.clear();
   const int frequencies[] = {595, 2016, 2016, 2011, 633, 633, 633, 633};
   for (int index = 0; index < 8; ++index) {
@@ -700,6 +740,201 @@ void AppBackend::rebuildDemoResources() {
     cpu_frequencies_.append(core);
   }
   emit resourcesChanged();
+}
+
+void AppBackend::setMetricsUnavailable(const QString& caption, const QString& hint,
+                                       const QString& detail) {
+  storage_available_ = false;
+  memory_available_ = false;
+  battery_available_ = false;
+  cpu_available_ = false;
+  storage_percent_ = 0;
+  memory_percent_ = 0;
+  battery_percent_ = 0;
+  storage_detail_ = detail;
+  memory_detail_ = detail;
+  battery_detail_ = detail;
+  cpu_frequencies_.clear();
+  resource_caption_ = caption;
+  resource_hint_ = hint;
+  emit resourcesChanged();
+}
+
+void AppBackend::setMetricsPending() {
+  setMetricsUnavailable(
+      QStringLiteral("ADB 设备"),
+      QStringLiteral("正在通过 adb shell 采集内部存储、运行内存、电池和 CPU 频率。"),
+      QStringLiteral("—"));
+}
+
+void AppBackend::updateMetricsForSelectionState() {
+  if (demo_) {
+    return;
+  }
+  if (selected_index_ >= 0 && selected_adb_) {
+    setMetricsPending();
+    return;
+  }
+  if (selected_index_ < 0) {
+    bool has_adb_device = false;
+    const QVector<DeviceRecord>& records = devices_->records();
+    for (const DeviceRecord& record : records) {
+      if (record.stateToken == QStringLiteral("device")) {
+        has_adb_device = true;
+        break;
+      }
+    }
+    if (deviceCount() == 0) {
+      setMetricsUnavailable(
+          QStringLiteral("需 ADB 设备"),
+          QStringLiteral("连接 Android 设备并开启 USB 调试后刷新；资源通过 adb shell 采集。"),
+          QStringLiteral("未连接"));
+    } else if (has_adb_device) {
+      setMetricsUnavailable(
+          QStringLiteral("选择 ADB 设备"),
+          QStringLiteral("在右下角选择一台已授权的 ADB 设备后，通过 adb shell 采集内部存储、"
+                         "运行内存、电池和 CPU 频率。"),
+          QStringLiteral("待选择"));
+    } else {
+      setMetricsUnavailable(
+          QStringLiteral("需 ADB 设备"),
+          QStringLiteral("当前没有处于 Android ADB（device）状态的设备；资源通过 adb shell "
+                         "采集，可切换到系统后刷新。"),
+          QStringLiteral("需 ADB 设备"));
+    }
+    return;
+  }
+
+  setMetricsUnavailable(
+      QStringLiteral("需 ADB 设备"),
+      QStringLiteral("资源通过 adb shell 采集；当前设备未处于 Android ADB（device）状态。"
+                     "切换到系统并授权 USB 调试后刷新即可。"),
+      QStringLiteral("需 ADB 设备"));
+}
+
+void AppBackend::applyMetrics(const domain::DeviceMetrics& metrics) {
+  storage_available_ = true;
+  storage_percent_ = metrics.storage.used_percent;
+  storage_detail_ = QStringLiteral("%1 / %2 GB")
+                        .arg(format_gb(metrics.storage.used_bytes),
+                             format_gb(metrics.storage.total_bytes));
+  memory_available_ = true;
+  memory_percent_ = metrics.memory.used_percent;
+  memory_detail_ = QStringLiteral("%1 / %2 GB")
+                       .arg(format_gb(metrics.memory.used_bytes),
+                            format_gb(metrics.memory.total_bytes));
+  battery_available_ = true;
+  battery_percent_ = metrics.battery.percent;
+  battery_detail_ = metrics.battery.temperature_c.has_value()
+                        ? QStringLiteral("%1 °C")
+                              .arg(QString::number(*metrics.battery.temperature_c, 'f', 1))
+                        : QStringLiteral("—");
+  cpu_available_ = !metrics.cpu_frequencies.empty();
+  cpu_frequencies_.clear();
+  for (const domain::CpuFrequency& frequency : metrics.cpu_frequencies) {
+    QVariantMap core;
+    core.insert(QStringLiteral("core"), QStringLiteral("C%1").arg(frequency.core));
+    core.insert(QStringLiteral("mhz"), frequency.current_mhz);
+    core.insert(QStringLiteral("text"),
+                QStringLiteral("%1 MHz").arg(frequency.current_mhz));
+    core.insert(QStringLiteral("percent"), frequency.percent);
+    cpu_frequencies_.append(core);
+  }
+  resource_caption_ = QStringLiteral("ADB 实时");
+  resource_hint_ = QString();
+  emit resourcesChanged();
+}
+
+void AppBackend::fetchMetrics(bool finish_initial_load) {
+  if (demo_) {
+    if (finish_initial_load) {
+      finishInitialLoad();
+    }
+    return;
+  }
+  if (busy_) {
+    if (finish_initial_load) {
+      finishInitialLoad();
+    }
+    return;
+  }
+  if (!selected_adb_ || selected_serial_.isEmpty()) {
+    updateMetricsForSelectionState();
+    if (finish_initial_load) {
+      finishInitialLoad();
+    }
+    return;
+  }
+
+  const auto tools = tools_;
+  const auto observe = observationProcess();
+  const auto serial = selectedSerialBytes();
+  const QString requested_serial = selected_serial_;
+  runAsync<core::Result<domain::DeviceMetrics>>(
+      QStringLiteral("正在采集设备数据…"),
+      [tools, observe, serial] {
+        services::DeviceMetricsService service;
+        return service.collect(serial, tools, observe);
+      },
+      [this, finish_initial_load, requested_serial](
+          core::Result<domain::DeviceMetrics> result) {
+        if (!result.ok()) {
+          const core::Error& error = result.error();
+          appendLog(
+              QStringLiteral("Warning: 设备数据采集失败：%1").arg(text(error.message)));
+          if (!error.hint.empty()) {
+            appendLog(QStringLiteral("Hint: %1").arg(text(error.hint)));
+          }
+          for (const std::string& item : error.context) {
+            appendLog(text(item));
+          }
+          if (error.code == core::ErrorCode::Unauthorized ||
+              error.code == core::ErrorCode::WrongDeviceState ||
+              error.code == core::ErrorCode::NoDevice ||
+              error.code == core::ErrorCode::MultipleDevices ||
+              error.code == core::ErrorCode::DeviceNotFound) {
+            setMetricsUnavailable(
+                QStringLiteral("需 ADB 设备"),
+                QStringLiteral("设备数据采集需要 Android 系统下已授权的 ADB 设备（device 状态）。"),
+                QStringLiteral("需 ADB 设备"));
+          } else {
+            setMetricsUnavailable(
+                QStringLiteral("采集失败"),
+                QStringLiteral("设备数据采集失败，详见运行日志。"),
+                QStringLiteral("不可用"));
+          }
+          if (finish_initial_load) {
+            finishInitialLoad();
+          }
+          return;
+        }
+        if (selected_serial_ != requested_serial) {
+          if (finish_initial_load) {
+            finishInitialLoad();
+          }
+          return;
+        }
+        applyMetrics(result.value());
+        appendLog(QStringLiteral("Collected device metrics from %1: storage=%2% memory=%3% "
+                                 "battery=%4% cpu=%5")
+                      .arg(text(result.value().serial),
+                           QString::number(result.value().storage.used_percent),
+                           QString::number(result.value().memory.used_percent),
+                           QString::number(result.value().battery.percent),
+                           QString::number(static_cast<qulonglong>(
+                               result.value().cpu_frequencies.size()))));
+        if (finish_initial_load) {
+          finishInitialLoad();
+        }
+      },
+      [this, finish_initial_load] {
+        setMetricsUnavailable(QStringLiteral("采集失败"),
+                              QStringLiteral("设备数据采集失败，详见运行日志。"),
+                              QStringLiteral("不可用"));
+        if (finish_initial_load) {
+          finishInitialLoad();
+        }
+      });
 }
 
 void AppBackend::selectDevice(const QString& serial) {
@@ -752,6 +987,8 @@ void AppBackend::refreshDevices() {
         }
         if (selectedIsFastboot()) {
           fetchGetvar(QStringLiteral("all"), false, true);
+        } else if (selected_adb_) {
+          fetchMetrics(true);
         } else {
           finishInitialLoad();
         }
@@ -1934,9 +2171,57 @@ void AppBackend::smokeWait() {
       [this](core::Result<services::WaitResult> result) {
         if (!result.ok()) {
           emitFailure(QStringLiteral("等待失败"), result.error());
-        } else {
-          appendWaitLog(result.value());
+          finishSmoke();
+          return;
         }
+        appendWaitLog(result.value());
+        const QVector<DeviceRecord>& records = devices_->records();
+        int adb_index = -1;
+        for (int index = 0; index < records.size(); ++index) {
+          if (records.at(index).stateToken == QStringLiteral("device")) {
+            adb_index = index;
+            break;
+          }
+        }
+        if (adb_index < 0) {
+          appendLog(QStringLiteral("Smoke: no ADB device for metrics."));
+          finishSmoke();
+          return;
+        }
+        selectIndex(adb_index, false);
+        smokeMetrics();
+      },
+      [this] { finishSmoke(); });
+}
+
+void AppBackend::smokeMetrics() {
+  if (!smoke_ || selected_index_ < 0) {
+    finishSmoke();
+    return;
+  }
+  const auto tools = tools_;
+  const auto observe = observationProcess();
+  const auto serial = selectedSerialBytes();
+  runAsync<core::Result<domain::DeviceMetrics>>(
+      QStringLiteral("Smoke: device metrics"),
+      [tools, observe, serial] {
+        services::DeviceMetricsService service;
+        return service.collect(serial, tools, observe);
+      },
+      [this](core::Result<domain::DeviceMetrics> result) {
+        if (!result.ok()) {
+          emitFailure(QStringLiteral("设备数据采集失败"), result.error());
+          finishSmoke();
+          return;
+        }
+        applyMetrics(result.value());
+        appendLog(QStringLiteral("Metrics on %1: storage=%2% memory=%3% battery=%4% cpu=%5")
+                      .arg(text(result.value().serial),
+                           QString::number(result.value().storage.used_percent),
+                           QString::number(result.value().memory.used_percent),
+                           QString::number(result.value().battery.percent),
+                           QString::number(static_cast<qulonglong>(
+                               result.value().cpu_frequencies.size()))));
         finishSmoke();
       },
       [this] { finishSmoke(); });

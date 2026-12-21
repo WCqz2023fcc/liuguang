@@ -18,6 +18,7 @@
 
 #include "core/sha256.h"
 #include "domain/command.h"
+#include "domain/device_metrics.h"
 #include "domain/device_state.h"
 #include "gui/device_list_model.h"
 #include "services/backup_service.h"
@@ -51,7 +52,12 @@ class AppBackend : public QObject {
   Q_PROPERTY(QString connectionTone READ connectionTone NOTIFY selectionChanged)
   Q_PROPERTY(QVariantList leftDetails READ leftDetails NOTIFY detailsChanged)
   Q_PROPERTY(QVariantList rightDetails READ rightDetails NOTIFY detailsChanged)
-  Q_PROPERTY(bool resourcesAvailable READ resourcesAvailable NOTIFY resourcesChanged)
+  Q_PROPERTY(bool storageAvailable READ storageAvailable NOTIFY resourcesChanged)
+  Q_PROPERTY(bool memoryAvailable READ memoryAvailable NOTIFY resourcesChanged)
+  Q_PROPERTY(bool batteryAvailable READ batteryAvailable NOTIFY resourcesChanged)
+  Q_PROPERTY(bool cpuAvailable READ cpuAvailable NOTIFY resourcesChanged)
+  Q_PROPERTY(QString resourceCaption READ resourceCaption NOTIFY resourcesChanged)
+  Q_PROPERTY(QString resourceHint READ resourceHint NOTIFY resourcesChanged)
   Q_PROPERTY(int storagePercent READ storagePercent NOTIFY resourcesChanged)
   Q_PROPERTY(QString storageDetail READ storageDetail NOTIFY resourcesChanged)
   Q_PROPERTY(int memoryPercent READ memoryPercent NOTIFY resourcesChanged)
@@ -85,7 +91,12 @@ class AppBackend : public QObject {
   [[nodiscard]] QString connectionTone() const;
   [[nodiscard]] QVariantList leftDetails() const { return left_details_; }
   [[nodiscard]] QVariantList rightDetails() const { return right_details_; }
-  [[nodiscard]] bool resourcesAvailable() const { return resources_available_; }
+  [[nodiscard]] bool storageAvailable() const { return storage_available_; }
+  [[nodiscard]] bool memoryAvailable() const { return memory_available_; }
+  [[nodiscard]] bool batteryAvailable() const { return battery_available_; }
+  [[nodiscard]] bool cpuAvailable() const { return cpu_available_; }
+  [[nodiscard]] QString resourceCaption() const { return resource_caption_; }
+  [[nodiscard]] QString resourceHint() const { return resource_hint_; }
   [[nodiscard]] int storagePercent() const { return storage_percent_; }
   [[nodiscard]] QString storageDetail() const { return storage_detail_; }
   [[nodiscard]] int memoryPercent() const { return memory_percent_; }
@@ -220,6 +231,12 @@ class AppBackend : public QObject {
   void selectIndex(int index, bool allow_auto_details);
   void rebuildDetails();
   void rebuildDemoResources();
+  void setMetricsUnavailable(const QString& caption, const QString& hint,
+                             const QString& detail);
+  void setMetricsPending();
+  void updateMetricsForSelectionState();
+  void applyMetrics(const domain::DeviceMetrics& metrics);
+  void fetchMetrics(bool finish_initial_load);
   [[nodiscard]] DeviceRecord recordForGroup(const domain::DeviceGroup& group) const;
 
   void fetchGetvar(const QString& variable, bool manual, bool finish_initial_load);
@@ -228,6 +245,7 @@ class AppBackend : public QObject {
   void startSmoke();
   void smokeReadGetvar();
   void smokeWait();
+  void smokeMetrics();
 
   void beginFlashConfirmation(const services::PreparedOperation& prepared,
                               const std::filesystem::path& image_path, const QString& partition);
@@ -262,13 +280,19 @@ class AppBackend : public QObject {
   QString selected_state_label_;
   QString selected_tone_;
   bool selected_fastboot_ = false;
+  bool selected_adb_ = false;
 
   QString getvar_serial_;
   std::vector<domain::GetvarEntry> getvar_entries_;
   QVariantList left_details_;
   QVariantList right_details_;
 
-  bool resources_available_ = false;
+  bool storage_available_ = false;
+  bool memory_available_ = false;
+  bool battery_available_ = false;
+  bool cpu_available_ = false;
+  QString resource_caption_;
+  QString resource_hint_;
   int storage_percent_ = 0;
   QString storage_detail_;
   int memory_percent_ = 0;

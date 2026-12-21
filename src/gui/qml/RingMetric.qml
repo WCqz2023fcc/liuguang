@@ -79,7 +79,7 @@ Item {
     anchors.top: ringBox.bottom
     anchors.topMargin: 22
     width: Math.max(0, root.width - 2)
-    text: root.available ? root.detail : "未采集"
+    text: root.detail.length > 0 ? root.detail : "—"
     color: root.theme.textMuted
     font.pixelSize: 10
     elide: Text.ElideRight

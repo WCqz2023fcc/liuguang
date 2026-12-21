@@ -24,7 +24,7 @@ Card {
       }
       Item { Layout.fillWidth: true }
       Text {
-        text: root.backend.resourcesAvailable ? "示例数据" : "未采集"
+        text: root.backend.resourceCaption
         color: root.theme.textMuted
         font.pixelSize: root.theme.fontTiny
       }
@@ -42,7 +42,7 @@ Card {
         label: "内部存储"
         percent: root.backend.storagePercent
         detail: root.backend.storageDetail
-        available: root.backend.resourcesAvailable
+        available: root.backend.storageAvailable
       }
       RingMetric {
         theme: root.theme
@@ -51,7 +51,7 @@ Card {
         label: "运行内存"
         percent: root.backend.memoryPercent
         detail: root.backend.memoryDetail
-        available: root.backend.resourcesAvailable
+        available: root.backend.memoryAvailable
       }
       RingMetric {
         theme: root.theme
@@ -60,7 +60,7 @@ Card {
         label: "电池电量"
         percent: root.backend.batteryPercent
         detail: root.backend.batteryDetail
-        available: root.backend.resourcesAvailable
+        available: root.backend.batteryAvailable
       }
     }
 
@@ -82,7 +82,7 @@ Card {
       }
       Item { Layout.fillWidth: true }
       Text {
-        visible: root.backend.resourcesAvailable
+        visible: root.backend.cpuAvailable
         text: "MHz"
         color: root.theme.textMuted
         font.pixelSize: 10
@@ -91,10 +91,10 @@ Card {
 
     GridLayout {
       Layout.fillWidth: true
-      columns: 2
-      columnSpacing: 16
+      columns: root.backend.cpuFrequencies.length > 8 ? 3 : 2
+      columnSpacing: root.backend.cpuFrequencies.length > 8 ? 10 : 16
       rowSpacing: 2
-      visible: root.backend.resourcesAvailable
+      visible: root.backend.cpuAvailable
 
       Repeater {
         model: root.backend.cpuFrequencies
@@ -135,8 +135,8 @@ Card {
     }
 
     Text {
-      visible: !root.backend.resourcesAvailable
-      text: "资源与 CPU 频率采集尚未接入核心服务，连接真实设备后此处显示占位信息。"
+      visible: !root.backend.cpuAvailable
+      text: root.backend.resourceHint
       color: root.theme.textMuted
       font.pixelSize: 11
       wrapMode: Text.WordWrap
