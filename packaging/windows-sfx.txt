@@ -1,0 +1,5 @@
+;!@Install@!UTF-8!
+Title="流光 Liuguang"
+Progress="yes"
+RunProgram="ft-gui.exe"
+;!@InstallEnd@!

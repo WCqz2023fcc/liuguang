@@ -1,6 +1,12 @@
 流光 Liuguang @FT_VERSION@ - Flashtool (Windows x86_64)
 =======================================================
 
+Delivery:
+  This Windows release is a single self-extracting .exe. Running it extracts these
+  files to a temporary directory and starts ft-gui.exe; the temporary files are
+  removed when the GUI exits. The .exe can also be opened with 7-Zip for manual
+  extraction. The self-extracting wrapper uses the 7-Zip installer SFX module.
+
 This package contains:
   ft.exe                 CLI (device listing, wait, getvar, guarded flash/erase/reboot,
                          backup/verify/restore)
@@ -9,7 +15,7 @@ This package contains:
   tools\platform-tools\windows\
                          bundled adb.exe, fastboot.exe and required adb DLLs
                          (@PLATFORM_TOOLS_VERSION@)
-  licenses\              LGPLv3, MIT, NOTICE and platform-tools license data
+  licenses\              LGPLv3, MIT, NOTICE, 7-Zip SFX and platform-tools license data
 
 Quick start:
   ft-gui.exe

@@ -14,14 +14,15 @@ M10 包含 live 设备数据采集、快捷重启接入真实服务与确认
 （EDL 明确不支持），以及 Linux 原生和 Windows MinGW 交叉的 Qt Quick 发布构建与一键包。
 发布包内置 `adb`/`fastboot`、Qt 运行库与 QML 模块。Linux 真机重启验证通过；Windows
 交叉构建、Wine CLI 冒烟与 offscreen GUI 冒烟通过，Windows 真机 GUI / USB 测试标记为待验证。
-当前 POSIX 测试 289 项。完整测试与平台状态见 [docs/roadmap.md](docs/roadmap.md)。
+当前 POSIX 测试 289 项。
 
 ## 下载
 
 [GitHub Releases](https://github.com/WCqz2023fcc/liuguang/releases) 提供 Linux x86_64
-`tar.gz` 与 Windows x86_64 `zip` 一键包，当前版本为
-[v0.1.0](https://github.com/WCqz2023fcc/liuguang/releases/tag/v0.1.0)。每个平台的发布包
-都是单个压缩包，解压后直接运行，内置 `adb` / `fastboot`、Qt 运行库与 QML 模块。
+`tar.gz` 与 Windows x86_64 单文件 `.exe`，当前版本为
+[v0.1.0](https://github.com/WCqz2023fcc/liuguang/releases/tag/v0.1.0)。Windows 版双击后
+会解压到临时目录并启动 GUI，退出后自动清理；Linux 版解压后运行。两者都内置
+`adb` / `fastboot`、Qt 运行库与 QML 模块。
 
 ## 使用
 
@@ -33,12 +34,13 @@ M10 包含 live 设备数据采集、快捷重启接入真实服务与确认
 
 ```text
 dist/liuguang-<version>-linux-x86_64.tar.gz
-dist/liuguang-<version>-windows-x86_64.zip
+dist/liuguang-<version>-windows-x86_64.exe
 ```
 
-两个包都包含 CLI `ft`、Qt Quick GUI、内置 platform-tools、Qt 运行库/QML 模块以及
-`licenses/` 许可证和 notices。Linux 包另外包含 `share/applications/liuguang.desktop` 和
-`share/icons/hicolor/` 下 16/32/48/128/256/512 px 的流光图标。
+两个发布文件都包含 CLI `ft`、Qt Quick GUI、内置 platform-tools、Qt 运行库/QML 模块以及
+`licenses/` 许可证和 notices。Windows 版是单文件自解压 exe；Linux 包另外包含
+`share/applications/liuguang.desktop` 和 `share/icons/hicolor/` 下 16/32/48/128/256/512 px
+的流光图标。
 
 Linux 包解压后如需桌面入口，把包的 `bin/` 加入 `PATH`，再执行：
 
@@ -60,8 +62,8 @@ cmake --build --preset release-gui
 ./scripts/package-linux.sh
 ```
 
-Windows Qt Quick 交叉构建与打包需要 Qt 6.10.2 的 Windows MinGW SDK 和同版本 Linux
-主机 Qt SDK。可用 `aqtinstall` 获取到被忽略的 `build/` 下：
+Windows Qt Quick 交叉构建与打包需要 Qt 6.10.2 的 Windows MinGW SDK、同版本 Linux
+主机 Qt SDK 以及 `7z` 命令。可用 `aqtinstall` 获取 Qt SDK 到被忽略的 `build/` 下：
 
 ```bash
 python3 -m venv build/aqt-venv
@@ -82,7 +84,8 @@ cmake --build --preset windows-gui
 Wine 下调用 `windeployqt.exe` 部署 Qt DLL、插件、QML 模块与 MinGW 运行库。两个打包脚本
 都会执行打包后冒烟：Linux 验证包内 `ft` 解析到内置 tools，并用 offscreen 平台运行 GUI
 冒烟；Windows 在 Wine 下验证 `ft.exe`、内置 tools 路径和 `ft-gui.exe` 的 offscreen
-demo 截图。
+demo 截图。Windows 打包还会用 `packaging/7zip/7zS.sfx` 生成单文件自解压 exe，并用
+`packaging/tools/rcedit-x64.exe` 写入流光图标与版本信息。
 
 平台说明：Linux 发布包在 Ubuntu 26.04 + 系统 Qt 6.10.2 上构建，包内携带 Qt 与非系统
 运行库，glibc、libstdc++/libgcc、显卡驱动及 X11/Wayland 系统库由宿主提供。Windows 包
@@ -224,13 +227,3 @@ CLI/GUI 默认按以下顺序解析每个工具：
 测试使用编译出的假工具，不依赖真实 platform-tools。真实设备验收需要自行准备开发用工具
 并遵守设备安全提示；发布包内置 platform-tools，不需要用户执行这一步。发布包内的工具放在
 同样的 `tools/platform-tools/<platform>/` 相对路径，因此运行时查找顺序保持不变。
-
-## 文档
-
-- [总览](docs/overview.md)
-- [架构](docs/architecture.md)
-- [CLI 行为与退出码](docs/cli-core.md)
-- [进程/命令层](docs/command-layer.md)
-- [设备检测与状态机](docs/device-detection.md)
-- [测试](docs/testing.md)
-- [路线图与 GUI 评估](docs/roadmap.md)

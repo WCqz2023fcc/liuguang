@@ -17,16 +17,16 @@ unsupported), and native Linux plus Windows MinGW cross Qt Quick release builds 
 packages. Release packages bundle `adb`/`fastboot`, the Qt runtime and QML modules. Linux
 real-device reboot checks passed; Windows cross-building, Wine CLI smoke and offscreen GUI
 smoke passed, while native Windows GUI / USB testing is still marked as pending. There are
-currently 289 POSIX tests. See [docs/roadmap.md](docs/roadmap.md) for full test and platform
-status.
+currently 289 POSIX tests.
 
 ## Download
 
 [GitHub Releases](https://github.com/WCqz2023fcc/liuguang/releases) provides one-click Linux
-x86_64 `tar.gz` and Windows x86_64 `zip` packages; the current version is
-[v0.1.0](https://github.com/WCqz2023fcc/liuguang/releases/tag/v0.1.0). Each platform package
-is a single archive that runs after extraction and bundles `adb` / `fastboot`, the Qt
-runtime and QML modules.
+x86_64 `tar.gz` and a Windows x86_64 single-file `.exe`; the current version is
+[v0.1.0](https://github.com/WCqz2023fcc/liuguang/releases/tag/v0.1.0). The Windows exe
+extracts to a temporary directory and starts the GUI, then cleans up when the GUI exits; the
+Linux archive runs after extraction. Both bundle `adb` / `fastboot`, the Qt runtime and QML
+modules.
 
 ## Usage
 
@@ -39,13 +39,14 @@ Running `./scripts/package-release.sh` creates the following under `dist/`:
 
 ```text
 dist/liuguang-<version>-linux-x86_64.tar.gz
-dist/liuguang-<version>-windows-x86_64.zip
+dist/liuguang-<version>-windows-x86_64.exe
 ```
 
-Both packages contain the `ft` CLI, the Qt Quick GUI, bundled platform-tools, Qt runtime and
-QML modules, and the `licenses/` license and notice files. The Linux package additionally
-contains `share/applications/liuguang.desktop` and 16/32/48/128/256/512 px Liuguang icons
-under `share/icons/hicolor/`.
+Both release files contain the `ft` CLI, the Qt Quick GUI, bundled platform-tools, Qt runtime
+and QML modules, and the `licenses/` license and notice files. The Windows release is a
+single self-extracting exe; the Linux package additionally contains
+`share/applications/liuguang.desktop` and 16/32/48/128/256/512 px Liuguang icons under
+`share/icons/hicolor/`.
 
 After extracting the Linux package, add its `bin/` directory to `PATH`, then install the
 desktop entry if desired:
@@ -69,9 +70,9 @@ cmake --build --preset release-gui
 ./scripts/package-linux.sh
 ```
 
-The Windows Qt Quick cross build and packaging need the Qt 6.10.2 Windows MinGW SDK and the
-same-version Linux host Qt SDK. They can be fetched into the ignored `build/` directory with
-`aqtinstall`:
+The Windows Qt Quick cross build and packaging need the Qt 6.10.2 Windows MinGW SDK, the
+same-version Linux host Qt SDK and a `7z` command. The Qt SDKs can be fetched into the
+ignored `build/` directory with `aqtinstall`:
 
 ```bash
 python3 -m venv build/aqt-venv
@@ -93,7 +94,9 @@ they can also be set explicitly with `QT_MINGW_DIR`, `QT_HOST_DIR` (Windows) or 
 modules and the MinGW runtime. Both packaging scripts run a post-package smoke test: Linux
 checks that the packaged `ft` resolves the bundled tools and runs the GUI smoke offscreen;
 Windows checks `ft.exe`, the bundled tools path and an offscreen demo screenshot from
-`ft-gui.exe` under Wine.
+`ft-gui.exe` under Wine. Windows packaging then builds the single-file self-extracting exe
+with `packaging/7zip/7zS.sfx` and stamps the Liuguang icon and version information with
+`packaging/tools/rcedit-x64.exe`.
 
 Platform notes: the Linux release package is built on Ubuntu 26.04 with system Qt 6.10.2 and
 bundles Qt and non-system runtime libraries; the host provides glibc, libstdc++/libgcc,
@@ -257,15 +260,3 @@ acceptance requires preparing development tools separately and following device 
 notices; release packages bundle platform-tools so users do not need this step. Tools inside
 release packages live under the same relative `tools/platform-tools/<platform>/` path, so the
 runtime lookup order stays unchanged.
-
-## Documentation
-
-The detailed documents under `docs/` are currently written in Chinese:
-
-- [Overview](docs/overview.md)
-- [Architecture](docs/architecture.md)
-- [CLI behavior and exit codes](docs/cli-core.md)
-- [Process/command layer](docs/command-layer.md)
-- [Device detection and state machine](docs/device-detection.md)
-- [Testing](docs/testing.md)
-- [Roadmap and GUI evaluation](docs/roadmap.md)

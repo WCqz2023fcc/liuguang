@@ -13,7 +13,7 @@ namespace ft::domain {
 struct Command {
   std::vector<std::string> argv;
   // Non-empty for commands that write to the device. The CLI must display this
-  // note before asking for confirmation (see docs/command-layer.md).
+  // note before asking for confirmation.
   std::string risk_note;
 
   [[nodiscard]] bool has_risk() const noexcept { return !risk_note.empty(); }

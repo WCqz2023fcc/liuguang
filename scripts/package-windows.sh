@@ -73,9 +73,24 @@ qt_version="${qt_version:-6.10.2}"
 platform_tools_version="$(sed -n 's/^Pkg.Revision=//p' "${tools_dir}/source.properties" | head -n 1)"
 platform_tools_version="${platform_tools_version:-unknown}"
 
+if ! command -v 7z >/dev/null 2>&1; then
+  echo "package-windows: 7z not found; install 7-Zip or p7zip to build the single-file exe" >&2
+  exit 1
+fi
+sfx_stub="${root}/packaging/7zip/7zS.sfx"
+sfx_config="${root}/packaging/windows-sfx.txt"
+rcedit="${root}/packaging/tools/rcedit-x64.exe"
+icon="${root}/assets/icons/liuguang.ico"
+for input_file in "${sfx_stub}" "${sfx_config}" "${rcedit}" "${icon}"; do
+  if [[ ! -f "${input_file}" ]]; then
+    echo "package-windows: missing packaging input ${input_file}" >&2
+    exit 1
+  fi
+done
+
 package_name="liuguang-${version}-windows-x86_64"
 package_dir="${dist_root}/${package_name}"
-archive="${dist_root}/${package_name}.zip"
+archive="${dist_root}/${package_name}.exe"
 
 case "${package_dir}" in
   "${dist_root}"/liuguang-*-windows-x86_64) ;;
@@ -152,6 +167,10 @@ install -m 0644 "${root}/third_party/nlohmann/LICENSE.MIT" \
 install -m 0644 "${root}/packaging/NOTICE.txt" "${package_dir}/licenses/NOTICE.txt"
 install -m 0644 "${tools_dir}/NOTICE.txt" \
   "${package_dir}/licenses/platform-tools-NOTICE.txt"
+install -m 0644 "${root}/packaging/7zip/LICENSE.txt" \
+  "${package_dir}/licenses/7-Zip-LICENSE.txt"
+install -m 0644 "${root}/packaging/7zip/README.txt" \
+  "${package_dir}/licenses/7-Zip-SFX-README.txt"
 
 sed \
   -e "s|@QT_VERSION@|${qt_version}|g" \
@@ -209,8 +228,37 @@ if [[ ! -s "${tmp_dir}/ft-gui-demo.png" ]]; then
 fi
 
 rm -f -- "${archive}" "${archive}.sha256"
-(cd "${dist_root}" && zip -qr "${package_name}.zip" "${package_name}")
-(cd "${dist_root}" && sha256sum "${package_name}.zip" >"${package_name}.zip.sha256")
+payload="${tmp_dir}/liuguang-windows.7z"
+if ! (cd "${package_dir}" && 7z a -t7z -mx=5 "${payload}" . >/dev/null); then
+  echo "package-windows: failed to create the 7z payload" >&2
+  exit 1
+fi
+sfx_config_crlf="${tmp_dir}/windows-sfx.txt"
+sed 's/$/\r/' "${sfx_config}" >"${sfx_config_crlf}"
+cat "${sfx_stub}" "${sfx_config_crlf}" "${payload}" >"${archive}"
+
+version4="${version}"
+if [[ "${version4}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  version4="${version4}.0"
+fi
+archive_win="$(winepath -w "${archive}")"
+icon_win="$(winepath -w "${icon}")"
+if ! "${wine_bin}" "${rcedit}" "${archive_win}" \
+    --set-icon "${icon_win}" \
+    --set-file-version "${version4}" \
+    --set-product-version "${version4}" \
+    --set-version-string "ProductName" "Liuguang" \
+    --set-version-string "FileDescription" "流光 Liuguang" \
+    --set-version-string "CompanyName" "袙褬" \
+    --set-version-string "OriginalFilename" "${package_name}.exe" \
+    --set-version-string "LegalCopyright" "Copyright (c) 袙褬" \
+    >"${tmp_dir}/rcedit.log" 2>&1; then
+  echo "package-windows: failed to stamp icon and version info onto the single-file exe" >&2
+  cat "${tmp_dir}/rcedit.log" >&2
+  exit 1
+fi
+
+(cd "${dist_root}" && sha256sum "${package_name}.exe" >"${package_name}.exe.sha256")
 
 echo "package-windows: created ${archive}"
 echo "package-windows: sha256 ${archive}.sha256"

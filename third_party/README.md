@@ -17,3 +17,17 @@
   `scripts/package-windows.sh` ship a `licenses/` directory with the LGPLv3
   text, Qt notices/copyright data, this third-party notice, the nlohmann MIT
   license and the platform-tools NOTICE.
+
+## 7-Zip Extra 9.20 SFX module (LGPL 2.1 or later)
+- Upstream: https://www.7-zip.org/
+- File: `packaging/7zip/7zS.sfx`, used only to build the Windows single-file
+  self-extracting release executable; not used by the Linux package.
+- License: GNU LGPL 2.1 or later; license text in `packaging/7zip/LICENSE.txt`.
+- Source archive: https://www.7-zip.org/a/7z920_extra.7z
+
+## rcedit 2.0.0 (MIT)
+- Upstream: https://github.com/electron/rcedit
+- File: `packaging/tools/rcedit-x64.exe`, used only at packaging time to set
+  the Windows single-file executable icon and version information; it is not
+  distributed in the release package.
+- License: MIT; license text in `packaging/tools/rcedit-LICENSE.txt`.

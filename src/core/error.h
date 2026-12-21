@@ -29,7 +29,7 @@ enum class ErrorCode {
   Internal,
 };
 
-// Process exit codes are part of the CLI contract; see docs/cli-core.md.
+// Process exit codes are part of the CLI contract.
 enum class ExitCode : int {
   Ok = 0,
   General = 1,
