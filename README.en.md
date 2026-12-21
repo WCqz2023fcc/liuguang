@@ -20,6 +20,14 @@ smoke passed, while native Windows GUI / USB testing is still marked as pending.
 currently 289 POSIX tests. See [docs/roadmap.md](docs/roadmap.md) for full test and platform
 status.
 
+## Download
+
+[GitHub Releases](https://github.com/WCqz2023fcc/liuguang/releases) provides one-click Linux
+x86_64 `tar.gz` and Windows x86_64 `zip` packages; the current version is
+[v0.1.0](https://github.com/WCqz2023fcc/liuguang/releases/tag/v0.1.0). Each platform package
+is a single archive that runs after extraction and bundles `adb` / `fastboot`, the Qt
+runtime and QML modules.
+
 ## Usage
 
 The release format is a **one-click package that works out of the box**. Release packages

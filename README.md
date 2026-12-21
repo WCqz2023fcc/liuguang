@@ -16,6 +16,13 @@ M10 包含 live 设备数据采集、快捷重启接入真实服务与确认
 交叉构建、Wine CLI 冒烟与 offscreen GUI 冒烟通过，Windows 真机 GUI / USB 测试标记为待验证。
 当前 POSIX 测试 289 项。完整测试与平台状态见 [docs/roadmap.md](docs/roadmap.md)。
 
+## 下载
+
+[GitHub Releases](https://github.com/WCqz2023fcc/liuguang/releases) 提供 Linux x86_64
+`tar.gz` 与 Windows x86_64 `zip` 一键包，当前版本为
+[v0.1.0](https://github.com/WCqz2023fcc/liuguang/releases/tag/v0.1.0)。每个平台的发布包
+都是单个压缩包，解压后直接运行，内置 `adb` / `fastboot`、Qt 运行库与 QML 模块。
+
 ## 使用
 
 发布形态是 **一键包、开箱即用**。发布包内置 `adb` / `fastboot`、Qt 运行库与 QML 模块；
