@@ -1,0 +1,62 @@
+name: Windows Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  windows-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build p7zip-full \
+            g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix \
+            wine64 wine
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Qt 6.10.2 SDKs
+        run: |
+          python3 -m pip install --user aqtinstall
+          export PATH="$HOME/.local/bin:$PATH"
+          aqt install-qt windows desktop 6.10.2 win64_mingw -O build/qt6-mingw
+          aqt install-qt linux desktop 6.10.2 linux_gcc_64 -O build/qt6-host-linux
+
+      - name: Fetch Windows platform-tools
+        run: ./scripts/fetch-platform-tools.sh windows
+
+      - name: Build Qt Quick GUI for Windows (static MinGW runtime)
+        run: |
+          export QT_MINGW_DIR="$PWD/build/qt6-mingw/6.10.2/mingw_64"
+          export QT_HOST_DIR="$PWD/build/qt6-host-linux/6.10.2/gcc_64"
+          cmake --preset windows-gui -DCMAKE_EXE_LINKER_FLAGS="-static"
+          cmake --build --preset windows-gui
+
+      - name: Package Windows single-file exe
+        env:
+          QT_MINGW_DIR: ${{ github.workspace }}/build/qt6-mingw/6.10.2/mingw_64
+          QT_HOST_DIR: ${{ github.workspace }}/build/qt6-host-linux/6.10.2/gcc_64
+          FT_SKIP_BUILD: "1"
+        run: ./scripts/package-windows.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuguang-windows
+          path: dist/liuguang-*-windows-x86_64.exe*
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/liuguang-*-windows-x86_64.exe
