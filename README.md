@@ -63,7 +63,7 @@ cmake --build --preset release-gui
 ```
 
 Windows Qt Quick 交叉构建与打包需要 Qt 6.10.2 的 Windows MinGW SDK、同版本 Linux
-主机 Qt SDK 以及 `7z` 命令。可用 `aqtinstall` 获取 Qt SDK 到被忽略的 `build/` 下：
+主机 Qt SDK、`7z` 命令和 `python3`。可用 `aqtinstall` 获取 Qt SDK 到被忽略的 `build/` 下：
 
 ```bash
 python3 -m venv build/aqt-venv
@@ -85,7 +85,9 @@ Wine 下调用 `windeployqt.exe` 部署 Qt DLL、插件、QML 模块与 MinGW �
 都会执行打包后冒烟：Linux 验证包内 `ft` 解析到内置 tools，并用 offscreen 平台运行 GUI
 冒烟；Windows 在 Wine 下验证 `ft.exe`、内置 tools 路径和 `ft-gui.exe` 的 offscreen
 demo 截图。Windows 打包还会用 `packaging/7zip/7zS.sfx` 生成单文件自解压 exe，并用
-`packaging/tools/rcedit-x64.exe` 写入流光图标与版本信息。
+`packaging/tools/rcedit-x64.exe` 写入流光图标与版本信息。打包会使用与构建一致的 MinGW
+运行时 DLL（覆盖 `windeployqt` 自带的旧运行时），并用
+`scripts/check-windows-package-imports.py` 校验所有本地 DLL 的导入符号。
 
 平台说明：Linux 发布包在 Ubuntu 26.04 + 系统 Qt 6.10.2 上构建，包内携带 Qt 与非系统
 运行库，glibc、libstdc++/libgcc、显卡驱动及 X11/Wayland 系统库由宿主提供。Windows 包

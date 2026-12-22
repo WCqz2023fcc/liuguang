@@ -63,6 +63,20 @@ for binary in ft.exe ft-gui.exe; do
   fi
 done
 
+mingw_cxx=""
+if [[ -f "${build_dir}/CMakeCache.txt" ]]; then
+  mingw_cxx="$(sed -n 's/^CMAKE_CXX_COMPILER:FILEPATH=//p' \
+    "${build_dir}/CMakeCache.txt" | head -n 1)"
+fi
+if [[ -z "${mingw_cxx}" || ! -x "${mingw_cxx}" ]]; then
+  mingw_cxx="$(command -v x86_64-w64-mingw32-g++-posix ||
+    command -v x86_64-w64-mingw32-g++ || true)"
+fi
+if [[ -z "${mingw_cxx}" || ! -x "${mingw_cxx}" ]]; then
+  echo "package-windows: MinGW C++ compiler not found; cannot locate the matching compiler runtime" >&2
+  exit 1
+fi
+
 version="$(sed -n 's/^project(ft VERSION \([^ ]*\).*/\1/p' "${root}/CMakeLists.txt" | head -n 1)"
 if [[ -z "${version}" ]]; then
   echo "package-windows: could not read the project version" >&2
@@ -156,6 +170,28 @@ if [[ -f "${qt_dir}/plugins/platforms/qoffscreen.dll" ]]; then
   mkdir -p "${package_dir}/platforms"
   install -m 0644 "${qt_dir}/plugins/platforms/qoffscreen.dll" \
     "${package_dir}/platforms/qoffscreen.dll"
+fi
+
+# --compiler-runtime makes windeployqt copy the Qt SDK's older MinGW runtime,
+# which lacks symbols required by binaries built with the newer POSIX-threaded
+# compiler (for example nanosleep64 in libwinpthread-1.dll). Deploy the runtime
+# from the compiler that actually built ft.exe and ft-gui.exe.
+for runtime_dll in libwinpthread-1.dll libstdc++-6.dll libgcc_s_seh-1.dll; do
+  runtime_path="$("${mingw_cxx}" -print-file-name="${runtime_dll}")"
+  if [[ ! -f "${runtime_path}" ]]; then
+    echo "package-windows: cannot locate compiler runtime ${runtime_dll}" >&2
+    exit 1
+  fi
+  install -m 0644 "${runtime_path}" "${package_dir}/${runtime_dll}"
+done
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "package-windows: python3 is required for the package import check" >&2
+  exit 1
+fi
+if ! python3 "${root}/scripts/check-windows-package-imports.py" "${package_dir}"; then
+  echo "package-windows: packaged runtime imports are incomplete" >&2
+  exit 1
 fi
 
 install -m 0644 "${root}/third_party/qt/LGPL-3.0.txt" "${package_dir}/licenses/LGPL-3.0.txt"

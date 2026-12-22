@@ -71,8 +71,8 @@ cmake --build --preset release-gui
 ```
 
 The Windows Qt Quick cross build and packaging need the Qt 6.10.2 Windows MinGW SDK, the
-same-version Linux host Qt SDK and a `7z` command. The Qt SDKs can be fetched into the
-ignored `build/` directory with `aqtinstall`:
+same-version Linux host Qt SDK, a `7z` command and `python3`. The Qt SDKs can be fetched
+into the ignored `build/` directory with `aqtinstall`:
 
 ```bash
 python3 -m venv build/aqt-venv
@@ -96,7 +96,9 @@ checks that the packaged `ft` resolves the bundled tools and runs the GUI smoke 
 Windows checks `ft.exe`, the bundled tools path and an offscreen demo screenshot from
 `ft-gui.exe` under Wine. Windows packaging then builds the single-file self-extracting exe
 with `packaging/7zip/7zS.sfx` and stamps the Liuguang icon and version information with
-`packaging/tools/rcedit-x64.exe`.
+`packaging/tools/rcedit-x64.exe`. It deploys the MinGW runtime DLLs from the compiler that
+built the binaries instead of the older runtime copied by `windeployqt`, and validates all
+local DLL imports with `scripts/check-windows-package-imports.py`.
 
 Platform notes: the Linux release package is built on Ubuntu 26.04 with system Qt 6.10.2 and
 bundles Qt and non-system runtime libraries; the host provides glibc, libstdc++/libgcc,
