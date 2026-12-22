@@ -227,10 +227,14 @@ if [[ -d "${qt_dir}/sbom" ]]; then
   done
 fi
 
-(
+if ! (
   cd "${package_dir}"
   "${wine_bin}" ./ft.exe version --json >"${tmp_dir}/version.json" 2>"${tmp_dir}/version.err"
-)
+); then
+  echo "package-windows: packaged CLI failed under Wine" >&2
+  cat "${tmp_dir}/version.err" >&2
+  exit 1
+fi
 if ! grep -q "\"version\": \"${version}\"" "${tmp_dir}/version.json"; then
   echo "package-windows: packaged CLI version check failed" >&2
   cat "${tmp_dir}/version.json" >&2
@@ -238,10 +242,14 @@ if ! grep -q "\"version\": \"${version}\"" "${tmp_dir}/version.json"; then
   exit 1
 fi
 
-(
+if ! (
   cd "${package_dir}"
-  "${wine_bin}" ./ft.exe devices --dry-run --json >"${tmp_dir}/dry-run.json" 2>/dev/null
-)
+  "${wine_bin}" ./ft.exe devices --dry-run --json >"${tmp_dir}/dry-run.json" 2>"${tmp_dir}/dry-run.err"
+); then
+  echo "package-windows: packaged CLI devices check failed under Wine" >&2
+  cat "${tmp_dir}/dry-run.err" >&2
+  exit 1
+fi
 if ! grep -q 'tools\\\\platform-tools\\\\windows\\\\adb.exe' "${tmp_dir}/dry-run.json" ||
    ! grep -q 'tools\\\\platform-tools\\\\windows\\\\fastboot.exe' "${tmp_dir}/dry-run.json"; then
   echo "package-windows: packaged CLI did not resolve the bundled platform-tools" >&2
@@ -250,12 +258,17 @@ if ! grep -q 'tools\\\\platform-tools\\\\windows\\\\adb.exe' "${tmp_dir}/dry-run
 fi
 
 screenshot_win="$(winepath -w "${tmp_dir}/ft-gui-demo.png")"
-(
+if ! (
   cd "${package_dir}"
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_LOGGING_TO_CONSOLE=1 \
     timeout 60 "${wine_bin}" ./ft-gui.exe --demo --screenshot "${screenshot_win}" \
     >"${tmp_dir}/gui.out" 2>"${tmp_dir}/gui.err"
-)
+); then
+  echo "package-windows: packaged GUI demo failed under Wine" >&2
+  cat "${tmp_dir}/gui.out" >&2
+  cat "${tmp_dir}/gui.err" >&2
+  exit 1
+fi
 if [[ ! -s "${tmp_dir}/ft-gui-demo.png" ]]; then
   echo "package-windows: packaged GUI demo screenshot was not produced" >&2
   cat "${tmp_dir}/gui.out" >&2

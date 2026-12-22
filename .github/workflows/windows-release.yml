@@ -6,6 +6,9 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: write
+
 jobs:
   windows-release:
     runs-on: ubuntu-24.04
@@ -17,7 +20,7 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build p7zip-full \
+          sudo apt-get install -y cmake ninja-build p7zip-full xvfb \
             g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix \
             wine wine64 wine32:i386
 
@@ -48,7 +51,7 @@ jobs:
           QT_MINGW_DIR: ${{ github.workspace }}/build/qt6-mingw/6.10.2/mingw_64
           QT_HOST_DIR: ${{ github.workspace }}/build/qt6-host-linux/6.10.2/gcc_64
           FT_SKIP_BUILD: "1"
-        run: ./scripts/package-windows.sh
+        run: xvfb-run -a ./scripts/package-windows.sh
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -60,4 +63,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/liuguang-*-windows-x86_64.exe
+          files: |
+            dist/liuguang-*-windows-x86_64.exe
+            dist/liuguang-*-windows-x86_64.exe.sha256
+          fail_on_unmatched_files: true
