@@ -15,10 +15,11 @@ jobs:
 
       - name: Install build tools
         run: |
+          sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build p7zip-full \
             g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix \
-            wine64 wine
+            wine wine64 wine32:i386
 
       - name: Set up Python
         uses: actions/setup-python@v5
