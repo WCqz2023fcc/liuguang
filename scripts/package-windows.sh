@@ -242,7 +242,8 @@ fi
 
 if ! (
   cd "${package_dir}"
-  "${wine_bin}" ./ft.exe version --json >"${tmp_dir}/version.json" 2>"${tmp_dir}/version.err"
+  "${wine_bin}" ./ft.exe version --json >"${tmp_dir}/version.json" \
+    2>"${tmp_dir}/version.err" </dev/null
 ); then
   echo "package-windows: packaged CLI failed under Wine" >&2
   cat "${tmp_dir}/version.err" >&2
@@ -257,7 +258,8 @@ fi
 
 if ! (
   cd "${package_dir}"
-  "${wine_bin}" ./ft.exe devices --dry-run --json >"${tmp_dir}/dry-run.json" 2>"${tmp_dir}/dry-run.err"
+  "${wine_bin}" ./ft.exe devices --dry-run --json >"${tmp_dir}/dry-run.json" \
+    2>"${tmp_dir}/dry-run.err" </dev/null
 ); then
   echo "package-windows: packaged CLI devices check failed under Wine" >&2
   cat "${tmp_dir}/dry-run.err" >&2
@@ -275,7 +277,7 @@ if ! (
   cd "${package_dir}"
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_LOGGING_TO_CONSOLE=1 \
     timeout 60 "${wine_bin}" ./ft-gui.exe --demo --screenshot "${screenshot_win}" \
-    >"${tmp_dir}/gui.out" 2>"${tmp_dir}/gui.err"
+    >"${tmp_dir}/gui.out" 2>"${tmp_dir}/gui.err" </dev/null
 ); then
   echo "package-windows: packaged GUI demo failed under Wine" >&2
   cat "${tmp_dir}/gui.out" >&2
@@ -295,7 +297,7 @@ fi
 if ! (
   cd "${package_dir}"
   "${wine_bin}" ./ai/dsh-runtime/node.exe --version >"${tmp_dir}/node-version.txt" \
-    2>"${tmp_dir}/node-version.err"
+    2>"${tmp_dir}/node-version.err" </dev/null
 ); then
   echo "package-windows: bundled node.exe failed to start under Wine" >&2
   cat "${tmp_dir}/node-version.err" >&2
@@ -310,7 +312,7 @@ if ! (
   cd "${package_dir}"
   DSH_HOME="$(winepath -w "${tmp_dir}/dsh-home")" "${wine_bin}" ./ai/dsh-runtime/node.exe \
     ./ai/dsh-runtime/dsh/lib/bin.js --version >"${tmp_dir}/dsh-version.txt" \
-    2>"${tmp_dir}/dsh-version.err"
+    2>"${tmp_dir}/dsh-version.err" </dev/null
 ); then
   echo "package-windows: bundled DSH runtime failed to start under Wine" >&2
   cat "${tmp_dir}/dsh-version.err" >&2
