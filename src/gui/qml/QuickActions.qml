@@ -37,7 +37,7 @@ Card {
         Item { Layout.fillWidth: true }
         Text {
           visible: !root.backend.demo
-          text: "重启需确认 · EDL 不支持"
+          text: "切换直接执行 · EDL 不支持"
           color: root.theme.textMuted
           font.pixelSize: root.theme.fontTiny
         }
@@ -105,7 +105,7 @@ Card {
       }
 
       Text {
-        text: "刷入、擦除与恢复会先执行预检，并在风险确认后才写入设备，重启同样需要确认"
+        text: "刷入、擦除、恢复、备份与重启都会先预检，通过后直接执行，不再弹出确认框；EDL 不支持"
         color: root.theme.textMuted
         font.pixelSize: root.theme.fontTiny
         elide: Text.ElideRight
@@ -152,13 +152,14 @@ Card {
         }
       }
 
-      Text {
+      AnimatedText {
         text: root.backend.hasDevice
               ? root.backend.selectedModel + " · " + root.backend.selectedStateLabel
               : "未选择目标设备"
         color: root.backend.hasDevice ? root.theme.textMuted : root.theme.warning
-        font.pixelSize: root.theme.fontTiny
+        pixelSize: root.theme.fontTiny
         elide: Text.ElideRight
+        maximumLineCount: 1
         Layout.fillWidth: true
       }
 

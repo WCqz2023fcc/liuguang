@@ -3,9 +3,12 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "core/error.h"
@@ -330,4 +333,252 @@ TEST(DeviceEnumerator, MapsFastbootToolNotFoundWithItsOwnHint) {
   ASSERT_FALSE(result.ok());
   EXPECT_EQ(result.error().code, core::ErrorCode::ToolNotFound);
   EXPECT_NE(result.error().hint.find("--fastboot-path"), std::string::npos);
+}
+
+TEST(DeviceEnumerator, ResolvesMissingFastbootCodenameWithGetvarProduct) {
+  std::mutex mutex;
+  std::vector<std::vector<std::string>> calls;
+  bool merged_getvar = false;
+  platform::Runner runner = [&](const std::vector<std::string>& argv,
+                                const platform::ProcessOptions& options) {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      calls.push_back(argv);
+    }
+    const auto has = [&argv](const std::string& token) {
+      for (const std::string& argument : argv) {
+        if (argument == token) {
+          return true;
+        }
+      }
+      return false;
+    };
+    if (argv.front() == "adb") {
+      return ok_result("List of devices attached\n");
+    }
+    if (has("devices")) {
+      return ok_result("FBONLY\tfastboot\n");
+    }
+    if (has("getvar")) {
+      if (has("product")) {
+        merged_getvar = options.merge_stderr;
+        return ok_result("(bootloader) product: alioth\nFinished. Total time: 0.001s\n");
+      }
+    }
+    return ok_result();
+  };
+
+  auto cache = std::make_shared<services::FastbootCodenameCache>();
+  services::DeviceEnumerator enumerator(runner, cache);
+  auto result = enumerator.enumerate({}, {}, true);
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  ASSERT_EQ(result.value().devices.size(), 1u);
+  const domain::Device& device = result.value().devices.front();
+  EXPECT_EQ(device.serial, "FBONLY");
+  const auto product = device.properties.find("product");
+  ASSERT_NE(product, device.properties.end());
+  EXPECT_EQ(product->second, "alioth");
+  EXPECT_TRUE(merged_getvar);
+
+  bool saw_serial = false;
+  bool saw_product = false;
+  for (const auto& call : calls) {
+    bool has_serial = false;
+    bool has_product = false;
+    for (const std::string& argument : call) {
+      has_serial = has_serial || argument == "FBONLY";
+      has_product = has_product || argument == "product";
+    }
+    if (has_serial && has_product) {
+      saw_serial = true;
+      saw_product = true;
+    }
+  }
+  EXPECT_TRUE(saw_serial);
+  EXPECT_TRUE(saw_product);
+}
+
+TEST(DeviceEnumerator, FallsBackToLastAdbCodenameWhenProductLookupFails) {
+  auto cache = std::make_shared<services::FastbootCodenameCache>();
+  std::atomic<int> phase{0};
+  platform::Runner runner = [&](const std::vector<std::string>& argv,
+                                const platform::ProcessOptions&) {
+    const auto has = [&argv](const std::string& token) {
+      for (const std::string& argument : argv) {
+        if (argument == token) {
+          return true;
+        }
+      }
+      return false;
+    };
+    if (argv.front() == "adb") {
+      if (phase.load() == 0) {
+        return ok_result(
+            "List of devices attached\nSERIAL\tdevice product:alioth device:alioth\n");
+      }
+      return ok_result("List of devices attached\n");
+    }
+    if (has("devices")) {
+      if (phase.load() == 0) {
+        return ok_result("");
+      }
+      return ok_result("SERIAL\tfastboot\n");
+    }
+    if (has("getvar")) {
+      platform::ProcessResult failed = ok_result();
+      failed.exit_code = 1;
+      failed.stdout_text = "FAILED (remote: unknown variable)\n";
+      return failed;
+    }
+    return ok_result();
+  };
+
+  services::DeviceEnumerator enumerator(runner, cache);
+  auto first = enumerator.enumerate({}, {}, false);
+  ASSERT_TRUE(first.ok()) << first.error().message;
+  EXPECT_EQ(cache->last_adb("SERIAL"), "alioth");
+
+  phase.store(1);
+  auto second = enumerator.enumerate({}, {}, true);
+  ASSERT_TRUE(second.ok()) << second.error().message;
+  ASSERT_EQ(second.value().devices.size(), 1u);
+  const domain::Device& device = second.value().devices.front();
+  const auto product = device.properties.find("product");
+  ASSERT_NE(product, device.properties.end());
+  EXPECT_EQ(product->second, "alioth");
+}
+
+TEST(DeviceEnumerator, DoesNotFabricateAFastbootCodenameWhenAllSourcesFail) {
+  auto cache = std::make_shared<services::FastbootCodenameCache>();
+  platform::Runner runner = [](const std::vector<std::string>& argv,
+                               const platform::ProcessOptions&) {
+    if (argv.front() == "adb") {
+      return ok_result("List of devices attached\n");
+    }
+    if (argv.size() >= 3 && argv[1] == "devices") {
+      return ok_result("FBONLY\tfastboot\n");
+    }
+    return ok_result("FAILED (remote: unknown variable)\n");
+  };
+
+  services::DeviceEnumerator enumerator(runner, cache);
+  auto result = enumerator.enumerate({}, {}, true);
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  ASSERT_EQ(result.value().devices.size(), 1u);
+  const domain::Device& device = result.value().devices.front();
+  EXPECT_TRUE(device.properties.find("product") == device.properties.end());
+  EXPECT_TRUE(device.properties.find("device") == device.properties.end());
+}
+
+TEST(DeviceEnumerator, CachesGetvarProductBySerialAndMode) {
+  auto cache = std::make_shared<services::FastbootCodenameCache>();
+  auto hub = std::make_shared<services::DeviceObservationHub>();
+  std::atomic<int> product_calls{0};
+  std::atomic<int> phase{0};
+  platform::Runner runner = [&](const std::vector<std::string>& argv,
+                                const platform::ProcessOptions&) {
+    const auto has = [&argv](const std::string& token) {
+      for (const std::string& argument : argv) {
+        if (argument == token) {
+          return true;
+        }
+      }
+      return false;
+    };
+    if (argv.front() == "adb") {
+      return ok_result("List of devices attached\n");
+    }
+    if (has("devices")) {
+      if (phase.load() == 2) {
+        return ok_result("FBONLY\tfastbootd\n");
+      }
+      if (phase.load() == 3) {
+        return ok_result("OTHER\tfastboot\nFBONLY\tfastboot\n");
+      }
+      return ok_result("FBONLY\tfastboot\n");
+    }
+    if (has("getvar") && has("product")) {
+      const int call = ++product_calls;
+      (void)call;
+      return ok_result("(bootloader) product: alioth\nFinished. Total time: 0.001s\n");
+    }
+    return ok_result();
+  };
+
+  services::DeviceEnumerator enumerator(runner, cache, hub);
+  auto first = enumerator.enumerate({}, {}, true);
+  ASSERT_TRUE(first.ok()) << first.error().message;
+  ASSERT_EQ(product_calls.load(), 1);
+  ASSERT_EQ(first.value().devices.front().properties.at("product"), "alioth");
+
+  // Same serial + fastboot mode: the product cache avoids another getvar.
+  auto second = enumerator.enumerate({}, {}, true);
+  ASSERT_TRUE(second.ok()) << second.error().message;
+  EXPECT_EQ(product_calls.load(), 1);
+  EXPECT_EQ(second.value().devices.front().properties.at("product"), "alioth");
+
+  // Changing mode invalidates the cache key and re-queries once.
+  phase.store(2);
+  auto fastbootd = enumerator.enumerate({}, {}, true);
+  ASSERT_TRUE(fastbootd.ok()) << fastbootd.error().message;
+  EXPECT_EQ(product_calls.load(), 2);
+  EXPECT_EQ(fastbootd.value().devices.front().state, domain::DeviceState::Fastbootd);
+  EXPECT_EQ(fastbootd.value().devices.front().properties.at("product"), "alioth");
+
+  // A new serial is a different cache key and is queried once. Returning to
+  // fastboot from fastbootd after the previous mode disappeared re-queries
+  // the now-absent mode cache entry as well.
+  phase.store(3);
+  auto two_devices = enumerator.enumerate({}, {}, true);
+  ASSERT_TRUE(two_devices.ok()) << two_devices.error().message;
+  EXPECT_EQ(product_calls.load(), 4);
+}
+
+TEST(DeviceEnumerator, ConcurrentEnumerationsShareOneObservation) {
+  auto cache = std::make_shared<services::FastbootCodenameCache>();
+  auto hub = std::make_shared<services::DeviceObservationHub>();
+  std::promise<void> adb_started;
+  const std::shared_future<void> adb_started_future = adb_started.get_future().share();
+  std::promise<void> release_observation;
+  const std::shared_future<void> release_future = release_observation.get_future().share();
+  std::atomic<int> adb_calls{0};
+  std::atomic<int> fastboot_calls{0};
+  std::promise<void> second_started;
+  const std::shared_future<void> second_started_future =
+      second_started.get_future().share();
+
+  platform::Runner runner = [&](const std::vector<std::string>& argv,
+                                const platform::ProcessOptions&) {
+    if (argv.front() == "adb") {
+      if (++adb_calls == 1) {
+        adb_started.set_value();
+      }
+      release_future.wait();
+      return ok_result("List of devices attached\nSHARED\tdevice\n");
+    }
+    ++fastboot_calls;
+    return ok_result();
+  };
+
+  services::DeviceEnumerator first_enumerator(runner, cache, hub);
+  services::DeviceEnumerator second_enumerator(runner, cache, hub);
+  auto first = std::async(std::launch::async, [&] {
+    return first_enumerator.enumerate({}, {}, false);
+  });
+  adb_started_future.wait();
+  auto second = std::async(std::launch::async, [&] {
+    second_started.set_value();
+    return second_enumerator.enumerate({}, {}, false);
+  });
+  second_started_future.wait();
+  std::this_thread::sleep_for(80ms);
+  release_observation.set_value();
+  auto first_result = first.get();
+  auto second_result = second.get();
+  ASSERT_TRUE(first_result.ok()) << first_result.error().message;
+  ASSERT_TRUE(second_result.ok()) << second_result.error().message;
+  EXPECT_EQ(adb_calls.load(), 1);
+  EXPECT_EQ(fastboot_calls.load(), 1);
+  EXPECT_EQ(first_result.value().devices.size(), 1U);
+  EXPECT_EQ(second_result.value().devices.size(), 1U);
 }

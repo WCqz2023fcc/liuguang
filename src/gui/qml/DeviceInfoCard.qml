@@ -44,11 +44,11 @@ Card {
         elide: Text.ElideRight
         Layout.fillWidth: true
       }
-      Text {
+      AnimatedText {
         text: root.value
         color: root.valueColor
-        font.pixelSize: 14
-        font.weight: Font.DemiBold
+        pixelSize: 14
+        weight: Font.DemiBold
         elide: Text.ElideRight
         maximumLineCount: 1
         Layout.fillWidth: true

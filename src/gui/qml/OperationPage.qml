@@ -10,9 +10,9 @@ Item {
   property Item backdropItem: null
 
   property string kind: "flash"
-  property string subtitleText: "当前目标在写入前会重新预检"
+  property string subtitleText: "预检通过后直接执行，不再弹出确认框"
   property string descriptionText: ""
-  property string primaryLabel: "预检并继续"
+  property string primaryLabel: "开始执行"
   property string partition: "boot"
   property string imagePath: ""
   property string imagePlaceholder: ""
@@ -81,7 +81,7 @@ Item {
 
   function resetForKind() {
     root.validationMessage = ""
-    root.subtitleText = "当前目标在写入前会重新预检"
+    root.subtitleText = "预检通过后直接执行，不再弹出确认框"
     root.partition = root.kind === "erase" ? "boot_a" : "boot"
     root.imagePath = ""
     root.imagePlaceholder = ""
@@ -95,40 +95,43 @@ Item {
 
     switch (root.kind) {
     case "flash":
-      root.primaryLabel = "预检并继续"
-      root.descriptionText = "选择目标分区和本地镜像下一步会展示目标、风险与 SHA-256 指纹，确认后才会写入"
+      root.primaryLabel = "开始刷入"
+      root.subtitleText = "预检通过后直接写入设备"
+      root.descriptionText = "选择目标分区和本地镜像；提交后会先预检目标设备、分区与镜像 SHA-256，通过后直接写入设备，不再弹出确认框。若镜像在预检后被改动，流光会用橙色 Toast 提示“镜像 SHA-256 已变化”并继续重试写入，连续变化则失败且不写入。"
       root.imagePlaceholder = "/path/to/image.img"
       break
     case "erase":
-      root.primaryLabel = "预检并继续"
-      root.descriptionText = "擦除会清除分区内容下一步会展示目标与风险，确认后才会执行"
+      root.primaryLabel = "开始擦除"
+      root.subtitleText = "预检通过后直接擦除分区"
+      root.descriptionText = "擦除会清除分区内容；提交后会先预检目标设备与分区，通过后直接执行擦除，不再弹出确认框。"
       break
     case "backup":
       root.primaryLabel = "开始备份"
       root.subtitleText = "只读读取分区，结果写入本地文件"
-      root.descriptionText = "只读抓取分区并生成本地镜像与清单，设备需支持 fastboot fetch"
+      root.descriptionText = "只读抓取分区并生成本地镜像与清单，设备需支持 fastboot fetch；提交后直接执行，不再弹出确认框。"
       root.imagePlaceholder = "/path/to/backup.img"
       break
     case "verify":
       root.primaryLabel = "校验备份"
       root.subtitleText = "只读校验，不访问设备"
-      root.descriptionText = "本地校验备份镜像与 .ftbackup 清单，不访问设备"
+      root.descriptionText = "本地校验备份镜像与 .ftbackup 清单，不访问设备；提交后直接执行，不再弹出确认框。"
       root.imagePlaceholder = "/path/to/backup.img"
       break
     case "restore":
-      root.primaryLabel = "预检并继续"
-      root.descriptionText = "先校验备份清单并预检目标设备，下一步风险确认后才会写入"
+      root.primaryLabel = "开始恢复"
+      root.subtitleText = "校验并预检后直接恢复"
+      root.descriptionText = "先校验备份清单并预检目标设备，通过后直接写入恢复设备，不再弹出确认框。"
       root.imagePlaceholder = "/path/to/backup.img"
       break
     case "getvar":
       root.primaryLabel = "读取变量"
       root.subtitleText = "只读查询，不会修改设备"
-      root.descriptionText = "读取 fastboot 变量并更新设备详情，只读操作"
+      root.descriptionText = "读取 fastboot 变量并更新设备详情，只读操作；提交后直接执行。"
       break
     case "wait":
       root.primaryLabel = "开始等待"
       root.subtitleText = "只读轮询，直到设备进入目标状态"
-      root.descriptionText = "轮询设备直到进入目标状态，超时后显示最后一次观测"
+      root.descriptionText = "轮询设备直到进入目标状态，超时后显示最后一次观测；提交后直接执行。"
       break
     }
   }
@@ -493,7 +496,7 @@ Item {
           }
           FtButton {
             theme: root.theme
-            iconName: root._deviceRequired() ? "check" : "shield"
+            iconName: root._iconName()
             text: root.primaryLabel
             enabled: !root.backend.busy &&
                      (!root._deviceRequired() || root.backend.hasDevice)

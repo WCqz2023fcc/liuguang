@@ -1,0 +1,16 @@
+{
+  "name": "liuguang-server",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Liuguang quota-limited OpenAI-compatible proxy",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "test:watch": "node --disable-warning=ExperimentalWarning --test --watch test/*.test.js",
+    "admin": "node --disable-warning=ExperimentalWarning scripts/admin.js"
+  }
+}

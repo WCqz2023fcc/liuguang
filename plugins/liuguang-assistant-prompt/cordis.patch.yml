@@ -1,0 +1,6 @@
+# Host-only prompt contributor. Toggle with config.enabled (default true).
+- insert:
+    - id: liuguang-assistant-prompt
+      name: liuguang-dsh-assistant-prompt
+      config:
+        enabled: true

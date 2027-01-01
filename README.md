@@ -9,36 +9,44 @@ UI-independent and is also linked by the Qt 6 Quick / QML GUI.
 应用名为 **流光**（英文名 Liuguang / Flashtool），CLI 与 GUI 可执行文件仍沿用
 `ft` / `ft-gui` 名称；发布包、窗口标题、Linux desktop 入口、应用图标与关于页使用流光品牌。
 
-当前进度：M0–M10 已完成，并补充了 ADB 系统与硬件详情、侧栏整页导航和深色玻璃界面。
-M10 包含 live 设备数据采集、快捷重启接入真实服务与确认
-（EDL 明确不支持），以及 Linux 原生和 Windows MinGW 交叉的 Qt Quick 发布构建与一键包。
-发布包内置 `adb`/`fastboot`、Qt 运行库与 QML 模块。Linux 真机重启验证通过；Windows
-交叉构建、Wine CLI 冒烟与 offscreen GUI 冒烟通过，Windows 真机 GUI / USB 测试标记为待验证。
-当前 POSIX 测试 289 项。
+当前进度：M0–M10 已完成，并补充了 ADB 系统与硬件详情、侧栏整页导航、深色玻璃界面、
+AI 助手（DSH 嵌入、官方限额 API/自定义 BYOK、7 个本地工具与确认）、设备档案、刷机配方、
+失败诊断包与 3+4+5 云端分享。v0.2.0 发布包已内置自包含 Node.js + DSH 运行时
+（Linux `node`、Windows `node.exe`）、干净的 AI profile 模板与提示词插件；默认官方
+来源为 HTTPS `https://8.133.162.243.sslip.io/v1`，每日使用需先在 AI 设置中登录 GitHub。
+发布包同时内置 `adb`/`fastboot`、Qt 运行库与 QML 模块；AI 发起的刷写与设备模式等待为
+实验性功能，欢迎在 Issue 中反馈。Windows 真机 GUI / USB 验证仍待完成。当前 POSIX
+测试 **456** 项，另有 Qt 通知/Toast 测试 **15** 项、后端集成测试 **24** 项。
 
 ## 下载
 
 [GitHub Releases](https://github.com/WCqz2023fcc/liuguang/releases) 提供 Linux x86_64
 `tar.gz` 与 Windows x86_64 单文件 `.exe`，当前版本为
-[v0.1.0](https://github.com/WCqz2023fcc/liuguang/releases/tag/v0.1.0)。Windows 版双击后
-会解压到临时目录并启动 GUI，退出后自动清理；Linux 版解压后运行。两者都内置
-`adb` / `fastboot`、Qt 运行库与 QML 模块。
+[v0.2.0](https://github.com/WCqz2023fcc/liuguang/releases/tag/v0.2.0)。Windows 版文件名为
+`流光工具箱v0.2.0.exe`，双击后会解压到临时目录并启动 GUI，退出后自动清理；Linux 版解压
+后运行。两者都内置 `adb` / `fastboot`、Qt 运行库与 QML 模块，以及自包含的 AI 运行时
+（Node.js + DSH）、干净 AI profile 模板与提示词插件。
 
 ## 使用
 
-发布形态是 **一键包、开箱即用**。发布包内置 `adb` / `fastboot`、Qt 运行库与 QML 模块；
-普通用户无需安装、查找或手动下载 platform-tools。写入设备或重启前仍必须阅读界面上的风险
-提示并显式确认。
+发布形态是 **一键包、开箱即用**。发布包内置 `adb` / `fastboot`、Qt 运行库、QML 模块与
+AI 运行时；普通用户无需安装、查找或手动下载 platform-tools，也无需另装 Node.js/DSH。
+界面仍保留风险提示与预检；确认框只在
+两类场景出现：AI 助手发起的操作（普通写操作单击确认，刷入/擦除高风险同样单击“确认”并保留风险等级与警告），
+以及刷机配方开始回放前的一次确认（高风险配方同样单击“确认”并保留风险等级与警告）。直接刷写/擦除/备份/
+校验/恢复/重启/模式切换在预检后直接执行。命令行 `ft` 的确认规则（`--yes-i-know`/交互确认、
+确认令牌与 `SafetyRefused`）保持不变。
 
 执行 `./scripts/package-release.sh` 会在 `dist/` 生成：
 
 ```text
 dist/liuguang-<version>-linux-x86_64.tar.gz
-dist/liuguang-<version>-windows-x86_64.exe
+dist/流光工具箱v<version>.exe
 ```
 
-两个发布文件都包含 CLI `ft`、Qt Quick GUI、内置 platform-tools、Qt 运行库/QML 模块以及
-`licenses/` 许可证和 notices。Windows 版是单文件自解压 exe；Linux 包另外包含
+两个发布文件都包含 CLI `ft`、Qt Quick GUI、内置 platform-tools、Qt 运行库/QML 模块、
+`ai/dsh-runtime`、`ai/dsh-home`、提示词插件以及 `licenses/` 许可证和 notices。
+Windows 版是单文件自解压 exe；Linux 包另外包含
 `share/applications/liuguang.desktop` 和 `share/icons/hicolor/` 下 16/32/48/128/256/512 px
 的流光图标。
 
@@ -57,6 +65,7 @@ desktop 文件使用 `Exec=ft-gui`、`Icon=liuguang` 与 `StartupWMClass=liuguan
 Linux 原生打包需要 Qt 6.5+（含 QtQuick.Effects；本环境为 Qt 6.10.2）：
 
 ```bash
+./scripts/build-ai-runtime.sh linux   # 下载官方 Node.js 并安装 DSH 依赖到 build/ai-runtime/linux
 cmake --preset release-gui
 cmake --build --preset release-gui
 ./scripts/package-linux.sh
@@ -74,6 +83,7 @@ export QT_MINGW_DIR="$PWD/build/qt6-mingw/6.10.2/mingw_64"
 export QT_HOST_DIR="$PWD/build/qt6-host-linux/6.10.2/gcc_64"
 # 若 MinGW 编译器不在 PATH 中（本项目本地工具链位于 build/mingw64/usr/bin）：
 export PATH="$PWD/build/mingw64/usr/bin:$PATH"
+./scripts/build-ai-runtime.sh windows  # Windows 版 node.exe + DSH 依赖
 cmake --preset windows-gui
 cmake --build --preset windows-gui
 ./scripts/package-windows.sh
@@ -81,10 +91,13 @@ cmake --build --preset windows-gui
 
 `package-linux.sh` / `package-windows.sh` 会自动查找上述默认 SDK 路径；也可用
 `QT_MINGW_DIR`、`QT_HOST_DIR`（Windows）或 `QMAKE6`（Linux）显式指定。Windows 打包在
-Wine 下调用 `windeployqt.exe` 部署 Qt DLL、插件、QML 模块与 MinGW 运行库。两个打包脚本
-都会执行打包后冒烟：Linux 验证包内 `ft` 解析到内置 tools，并用 offscreen 平台运行 GUI
-冒烟；Windows 在 Wine 下验证 `ft.exe`、内置 tools 路径和 `ft-gui.exe` 的 offscreen
-demo 截图。Windows 打包还会用 `packaging/7zip/7zS.sfx` 生成单文件自解压 exe，并用
+Wine 下调用 `windeployqt.exe` 部署 Qt DLL、插件、QML 模块与 MinGW 运行库。打包脚本会
+把 AI 运行时放入 `ai/dsh-runtime`（Windows 包为 `node.exe` + DSH），并生成干净
+`ai/dsh-home` profile 模板（含提示词插件，不含设置、API Key 或设备 token）。
+两个打包脚本都会执行打包后冒烟：Linux 验证包内 `ft` 解析到内置 tools、打包的
+`node`/DSH 可启动，并用 offscreen 平台运行 GUI 冒烟；Windows 在 Wine 下验证 `ft.exe`、
+内置 tools 路径、`ft-gui.exe` 的 offscreen demo 截图以及 Windows `node.exe`/DSH 可启动。
+Windows 打包还会用 `packaging/7zip/7zS.sfx` 生成单文件自解压 exe，并用
 `packaging/tools/rcedit-x64.exe` 写入流光图标与版本信息。打包会使用与构建一致的 MinGW
 运行时 DLL（覆盖 `windeployqt` 自带的旧运行时），并用
 `scripts/check-windows-package-imports.py` 校验所有本地 DLL 的导入符号。
@@ -136,7 +149,11 @@ cmake --preset gui
 # cmake --preset gui -DCMAKE_PREFIX_PATH="$PWD/build/qt6-host-linux/6.10.2/gcc_64"
 
 cmake --build --preset gui
-./scripts/gui-smoke.sh          # offscreen 冒烟：devices/getvar/wait/指标/设备详情/快捷重启 + demo 壳截图
+./scripts/gui-smoke.sh          # offscreen 冒烟：devices/getvar/wait/指标/设备详情/直接快捷重启 + demo 壳截图
+./scripts/ai-action-smoke.sh    # 真实 DSH + mock 模型：AI 普通写操作单击确认、取消不执行、高风险单击“确认”
+./scripts/recipe-replay-smoke.sh # Xvfb + 假设备：SHA-256 警告/Toast、回放前一次确认与跨模式回放
+./build/debug/tests/ft_gui_notifications_test   # 胶囊与 Toast 状态测试（需 debug 测试构建找到 Qt 6）
+./build/debug/tests/ft_gui_backend_test         # 后端集成测试（需 Qt 6 Gui/Concurrent）
 ./build/gui/ft-gui --demo       # 假数据壳：评审布局与主题，不调用 services
 ./build/gui/ft-gui              # 实时模式：调用 services 并使用真实设备
 
@@ -150,12 +167,21 @@ cmake --preset gui -DCMAKE_PREFIX_PATH=/path/to/Qt/6.5/gcc_64
 
 QML 界面通过 `qmlRegisterType` 注册的 C++ 后端（`AppBackend` / `DeviceListModel`）直接调用
 `ft_core` 与 services；不链接 Qt Widgets，不使用 WebView / WebEngine。设备列表、getvar、wait 与
-flash/erase/reboot/backup/verify/restore 入口齐全；写入设备的操作（flash/erase/restore）在
-预检后显示目标、风险、镜像指纹，并要求勾选确认后才启用确认按钮；重启操作同样先预检并要求
-确认。错误、忙碌进度、等待状态和设备切换均有界面反馈。
+flash/erase/reboot/backup/verify/restore 入口齐全；直接刷写/擦除/备份/校验/恢复/重启与模式切换在
+服务层预检后直接执行，不再弹出风险确认框（服务层仍保留确认令牌与写前复核，CLI 行为不变）。
+AI 助手发起的操作保留确认弹窗：普通写操作单击确认，刷入/擦除高风险同样单击“确认”并保留风险等级与警告
+（不再勾选风险说明）；刷机配方只在开始回放前确认一次。错误、顶部非模态任务胶囊、底部
+橙色 Toast 警告（配方文件 SHA-256 不一致、直接刷写镜像指纹漂移）、等待状态和设备切换
+均有界面反馈；首页设备接入/断开使用淡入滑动过渡。
+
+设备详情与 AI 上下文快照按连接模式隔离：ADB ↔ Fastboot/FastbootD 切换时旧模式字段立即失效，
+只保留序列号与已确认的机型/代号缓存，其余字段显示“读取中”并重新查询；ADB 的构建/安卓版本/
+槽位不会泄漏到 Fastboot 快照。顶部任务胶囊与右下角 Toast 分离：胶囊显示耗时任务的进行中/
+成功/失败，Toast 显示非模态警告（约 6 秒自动收起、可手动关闭），都不阻塞页面操作。
 
 侧栏的刷写/擦除/备份/校验/恢复/Fastboot 变量/等待设备/运行日志/关于入口在主区域切换
-完整页面（Loader），侧栏选中态随页面变化；风险确认与消息提示仍为弹窗。系统与硬件详情由
+完整页面（Loader），侧栏选中态随页面变化；模态弹窗只用于 AI/配方回放确认与消息提示，
+耗时任务的进度与结果显示在顶部非模态胶囊，警告显示在右下角非模态 Toast。系统与硬件详情由
 `DeviceInfoService` 通过只读 `adb shell getprop`、`wm size`、`uname -r`、`getenforce`
 填充。界面采用深色玻璃主题：侧栏与主区卡片使用半透明深蓝（`Theme.card` 不透明度约 0.42、
 `Theme.sidebar` 约 0.46）与缓存的背景模糊（`ShaderEffectSource` + `MultiEffect`，
@@ -171,15 +197,35 @@ flash/erase/reboot/backup/verify/restore 入口齐全；写入设备的操作（
 
 ![流光关于页（演示数据）](docs/images/liuguang-about.png)
 
+### AI 助手、设备档案与刷机配方
+
+侧栏提供“AI 助手”“设备档案”“刷机配方”；AI 设置已合并为 AI 助手右上角齿轮打开的同窗口设置面板（左侧分类 + 右侧表单），分类含账号与额度、API 来源与模型、权限等级、提示词插件、插件、用量与运行时状态，首次未配置显示引导。AI 助手默认使用“流光限额 API（官方）”
+（设备注册、模型/额度、GitHub 登录），也可切换自定义 BYOK；模型只能看到流光的 7 个本地
+工具，动作必须经 `AiRiskDialog` 确认（所有动作单击“确认”，`liuguang_flash`/`liuguang_erase`
+高风险保留风险等级与警告）。AI 助手设置面板提供标准/扩展/完全权限三档文件访问，完全权限切换需
+二次确认；设置面板“插件”分类列出内嵌 profile 的 DSH 插件（名称/版本/说明/启用状态），
+支持提示词插件等启用/禁用和从本地解压目录导入，插件管理失败不影响 AI 助手启动。设备档案页保存本地设备病历本（可筛选、导入导出、复制打码分享卡、生成脱敏诊断包
+并可选上传换取回执码）；刷机配方页支持录制、校验预演与回放：回放前解析文件并复用 SHA-256
+匹配的已记录路径，可在预演中为单个文件重新选择本机文件（仅影响本次回放，不改写配方 JSON）；
+与配方记录 SHA-256 不一致只显示橙色非模态 Toast 警告、不阻止回放，文件缺失/不可读则报错
+并要求重新选择；开始回放前只确认一次（显示设备/机型/槽位/步骤/文件/风险，高风险配方同样单击
+“确认”），回放按序列号等待设备并在 ADB/Fastboot/FastbootD 间自动切换（需要 Fastboot 的
+步骤会自动重启进入），仅在设备序列号变化（含预演后切换选择）或等待超时失败（确认与回放期间
+设备选择被锁定），不再逐步确认。云端分享
+支持配方上传/列表/按分享码导入/删除与诊断包上传/按回执码取回（0.2.0 客户端已接入）。
+发布包已自带自包含 Node.js + DSH 运行时和干净的 `ai/dsh-home` 模板，首次使用时自动
+初始化到用户数据目录；官方来源默认使用 HTTPS 地址，未登录 GitHub 时发送框禁用，登录
+后自动解锁。
+
 live 模式选择 ADB 设备后，内部存储 / 运行内存 / 电池电量 / CPU 频率由
 `DeviceMetricsService`（`adb shell`）实时采集并显示在资源区；系统与硬件详情由
 `DeviceInfoService` 采集品牌、安卓版本、SoC、架构、分辨率、解锁/槽位、构建、SELinux 与
 Bootloader 状态。Fastboot、未授权或没有 ADB 设备时显示“需 ADB 设备”等明确限制，不使用
 demo 数据冒充 live 数据。快捷操作已接入真实
-服务：系统 / Recovery 使用 `adb reboot ...`，Fastboot 继续使用 `DeviceService::enter_fastboot`，
-FastbootD 使用 `fastboot reboot fastboot` 且要求设备已在 fastboot 状态；执行前会检查设备
-状态与唯一选中设备，并弹出风险确认。EDL（9008）入口因机型和 SoC 而异，本工具明确不支持，
-不会假装执行（`--demo` 中也只给出提示）；其他重启在 `--demo` 中确认后模拟完成。
+服务：系统 / Recovery / FastbootD 使用 `adb reboot ...` 或 `fastboot reboot ...`（按设备当前是
+ADB 还是 Fastboot 选择），Fastboot 继续使用 `DeviceService::enter_fastboot`；执行前会检查设备
+状态与唯一选中设备，预检通过后直接执行（不再弹确认框）。EDL（9008）入口因机型和 SoC 而异，
+本工具明确不支持，不会假装执行（`--demo` 中也只给出提示）；其他重启在 `--demo` 中直接模拟完成。
 Qt 6 采用 **LGPLv3 动态链接**；发布包必须附带 LGPLv3 文本与 Qt 声明，并保持可替换 Qt 动态库，
 详见 [third_party/README.md](third_party/README.md)。
 

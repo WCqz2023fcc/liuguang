@@ -38,6 +38,13 @@ if [[ -z "${version}" ]]; then
   echo "package-linux: could not read the project version" >&2
   exit 1
 fi
+ai_runtime_dir="${FT_AI_RUNTIME_DIR:-${root}/build/ai-runtime/linux}"
+if [[ ! -x "${ai_runtime_dir}/node" ||
+      ! -f "${ai_runtime_dir}/dsh/lib/bin.js" ]]; then
+  echo "package-linux: complete AI runtime not found at ${ai_runtime_dir}" >&2
+  echo "package-linux: run ./scripts/build-ai-runtime.sh linux first" >&2
+  exit 1
+fi
 qt_version="$("${qmake_bin}" -query QT_VERSION)"
 qt_qml="$("${qmake_bin}" -query QT_INSTALL_QML)"
 qt_plugins="$("${qmake_bin}" -query QT_INSTALL_PLUGINS)"
@@ -73,6 +80,11 @@ mkdir -p \
 
 install -m 0755 "${build_dir}/ft" "${package_dir}/bin/ft"
 install -m 0755 "${build_dir}/ft-gui" "${package_dir}/libexec/ft-gui"
+mkdir -p "${package_dir}/share/liuguang/plugins"
+cp -a "${root}/plugins/liuguang-assistant-prompt" \
+  "${package_dir}/share/liuguang/plugins/liuguang-dsh-assistant-prompt"
+"${root}/scripts/stage-ai-package.sh" \
+  "${package_dir}/ai" "${ai_runtime_dir}"
 
 cat >"${package_dir}/bin/ft-gui" <<'FT_GUI_LAUNCHER'
 #!/bin/sh
@@ -243,6 +255,28 @@ if grep -Eq 'ReferenceError|TypeError|QQmlApplicationEngine failed|Binding loop|
     "${tmp_dir}/gui-smoke.log"; then
   echo "package-linux: packaged GUI reported a QML runtime error" >&2
   cat "${tmp_dir}/gui-smoke.log" >&2
+  exit 1
+fi
+
+# The packaged AI runtime must execute on its own and carry a clean profile
+# template; user settings and tokens are never part of the package.
+packaged_runtime="${package_dir}/ai/dsh-runtime"
+"${packaged_runtime}/node" --version >/dev/null
+if ! DSH_HOME="${tmp_dir}/dsh-home" \
+    "${packaged_runtime}/node" "${packaged_runtime}/dsh/lib/bin.js" \
+    --version >/dev/null; then
+  echo "package-linux: packaged DSH runtime failed to start" >&2
+  exit 1
+fi
+if [[ ! -f "${package_dir}/ai/dsh-home/profiles/liuguang/package.json" ||
+      ! -f "${package_dir}/ai/dsh-home/profiles/liuguang/node_modules/liuguang-dsh-assistant-prompt/index.js" ]]; then
+  echo "package-linux: packaged AI home template or prompt plugin is missing" >&2
+  exit 1
+fi
+if [[ -n "$(find "${package_dir}/ai" -type f \
+    \( -name 'device-token' -o -name 'api-key.txt' -o -name 'settings.json' \) \
+    -print -quit)" ]]; then
+  echo "package-linux: package contains user AI secrets or settings" >&2
   exit 1
 fi
 

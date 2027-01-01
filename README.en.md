@@ -11,39 +11,51 @@ The app is named **流光** (Liuguang / Flashtool). The CLI and GUI executables 
 application icon and the About page use the Liuguang branding.
 
 Current status: M0–M10 are complete, with additional ADB system and hardware details,
-full-page sidebar navigation and a dark glass interface. M10 includes live device data
-collection, quick reboot wired to the real services with confirmation (EDL is explicitly
-unsupported), and native Linux plus Windows MinGW cross Qt Quick release builds and one-click
-packages. Release packages bundle `adb`/`fastboot`, the Qt runtime and QML modules. Linux
-real-device reboot checks passed; Windows cross-building, Wine CLI smoke and offscreen GUI
-smoke passed, while native Windows GUI / USB testing is still marked as pending. There are
-currently 289 POSIX tests.
+full-page sidebar navigation, a dark glass interface, an AI assistant (DSH embedding, official
+quota API / custom BYOK, seven local tools and confirmations), device archive, flash recipes,
+failure diagnostics bundles and 3+4+5 cloud sharing. The v0.2.0 release packages bundle a
+self-contained Node.js + DSH runtime (Linux `node`, Windows `node.exe`), a clean AI profile
+template and the prompt plugin; the default official source is the HTTPS endpoint
+`https://8.133.162.243.sslip.io/v1`, and daily use requires signing in with GitHub in AI
+settings. Packages also bundle `adb`/`fastboot`, the Qt runtime and QML modules. AI-initiated
+flashing and device-mode waits are experimental; please report issues with logs. Native
+Windows GUI / USB verification is still pending. There are currently **456** POSIX tests,
+plus **15** Qt notification/Toast tests and **24** backend integration tests.
 
 ## Download
 
 [GitHub Releases](https://github.com/WCqz2023fcc/liuguang/releases) provides one-click Linux
 x86_64 `tar.gz` and a Windows x86_64 single-file `.exe`; the current version is
-[v0.1.0](https://github.com/WCqz2023fcc/liuguang/releases/tag/v0.1.0). The Windows exe
+[v0.2.0](https://github.com/WCqz2023fcc/liuguang/releases/tag/v0.2.0). The Windows asset is
+named `流光工具箱v0.2.0.exe`; it
 extracts to a temporary directory and starts the GUI, then cleans up when the GUI exits; the
 Linux archive runs after extraction. Both bundle `adb` / `fastboot`, the Qt runtime and QML
-modules.
+modules, plus a self-contained AI runtime (Node.js + DSH), clean AI profile template and
+prompt plugin.
 
 ## Usage
 
 The release format is a **one-click package that works out of the box**. Release packages
-bundle `adb` / `fastboot`, the Qt runtime and QML modules; users do not need to install,
-locate or manually download platform-tools. Before writing to a device or rebooting, users
-must still read the risk notice in the UI and confirm explicitly.
+bundle `adb` / `fastboot`, the Qt runtime, QML modules and the AI runtime; users do not need
+to install, locate or manually download platform-tools, and do not need a separate Node.js
+or DSH installation. Risk notices and preflight checks remain in the
+UI; confirmation dialogs appear only in two cases: AI operations (every action confirms with
+one click on “确认”; high-risk flash/erase keep their risk level and warning) and one confirmation before a
+recipe replay starts (high-risk recipes also confirm with one click). Direct
+flash/erase/backup/verify/restore/reboot and mode switches run right after preflight. CLI
+confirmation rules (`--yes-i-know` / interactive confirmation, confirmation tokens and
+`SafetyRefused`) are unchanged.
 
 Running `./scripts/package-release.sh` creates the following under `dist/`:
 
 ```text
 dist/liuguang-<version>-linux-x86_64.tar.gz
-dist/liuguang-<version>-windows-x86_64.exe
+dist/流光工具箱v<version>.exe
 ```
 
 Both release files contain the `ft` CLI, the Qt Quick GUI, bundled platform-tools, Qt runtime
-and QML modules, and the `licenses/` license and notice files. The Windows release is a
+and QML modules, `ai/dsh-runtime`, `ai/dsh-home`, the prompt plugin and the `licenses/` license
+and notice files. The Windows release is a
 single self-extracting exe; the Linux package additionally contains
 `share/applications/liuguang.desktop` and 16/32/48/128/256/512 px Liuguang icons under
 `share/icons/hicolor/`.
@@ -65,6 +77,7 @@ Native Linux packaging requires Qt 6.5+ (including QtQuick.Effects; this environ
 Qt 6.10.2):
 
 ```bash
+./scripts/build-ai-runtime.sh linux   # official Node.js + DSH dependencies into build/ai-runtime/linux
 cmake --preset release-gui
 cmake --build --preset release-gui
 ./scripts/package-linux.sh
@@ -83,6 +96,7 @@ export QT_MINGW_DIR="$PWD/build/qt6-mingw/6.10.2/mingw_64"
 export QT_HOST_DIR="$PWD/build/qt6-host-linux/6.10.2/gcc_64"
 # If the MinGW compilers are not on PATH (the local toolchain is under build/mingw64/usr/bin):
 export PATH="$PWD/build/mingw64/usr/bin:$PATH"
+./scripts/build-ai-runtime.sh windows  # Windows node.exe + DSH dependencies
 cmake --preset windows-gui
 cmake --build --preset windows-gui
 ./scripts/package-windows.sh
@@ -91,10 +105,13 @@ cmake --build --preset windows-gui
 `package-linux.sh` / `package-windows.sh` locate the SDK paths above automatically by default;
 they can also be set explicitly with `QT_MINGW_DIR`, `QT_HOST_DIR` (Windows) or `QMAKE6`
 (Linux). On Windows packaging, Wine runs `windeployqt.exe` to deploy Qt DLLs, plugins, QML
-modules and the MinGW runtime. Both packaging scripts run a post-package smoke test: Linux
-checks that the packaged `ft` resolves the bundled tools and runs the GUI smoke offscreen;
-Windows checks `ft.exe`, the bundled tools path and an offscreen demo screenshot from
-`ft-gui.exe` under Wine. Windows packaging then builds the single-file self-extracting exe
+modules and the MinGW runtime. Packaging stages the AI runtime under `ai/dsh-runtime`
+(`node.exe` + DSH on Windows) and generates a clean `ai/dsh-home` profile template including
+the prompt plugin, without settings, API keys or device tokens. Both packaging scripts run a
+post-package smoke test: Linux checks that the packaged `ft` resolves the bundled tools,
+that the packaged `node`/DSH starts and runs the GUI smoke offscreen; Windows checks
+`ft.exe`, the bundled tools path, an offscreen demo screenshot from `ft-gui.exe` and a
+Windows `node.exe`/DSH start check under Wine. Windows packaging then builds the single-file self-extracting exe
 with `packaging/7zip/7zS.sfx` and stamps the Liuguang icon and version information with
 `packaging/tools/rcedit-x64.exe`. It deploys the MinGW runtime DLLs from the compiler that
 built the binaries instead of the older runtime copied by `windeployqt`, and validates all
@@ -150,7 +167,11 @@ cmake --preset gui
 # cmake --preset gui -DCMAKE_PREFIX_PATH="$PWD/build/qt6-host-linux/6.10.2/gcc_64"
 
 cmake --build --preset gui
-./scripts/gui-smoke.sh          # offscreen smoke: devices/getvar/wait/metrics/device info/quick reboot + demo screenshot
+./scripts/gui-smoke.sh          # offscreen smoke: devices/getvar/wait/metrics/device info/direct quick reboot + demo screenshot
+./scripts/ai-action-smoke.sh    # real DSH + mock model: one-click normal AI write, cancel, typed high-risk confirmation
+./scripts/recipe-replay-smoke.sh # Xvfb + fake device: SHA-256 warning/Toast, one pre-replay confirmation and cross-mode replay
+./build/debug/tests/ft_gui_notifications_test   # task capsule and Toast state tests (needs a debug test build that found Qt 6)
+./build/debug/tests/ft_gui_backend_test         # backend integration tests (needs Qt 6 Gui/Concurrent)
 ./build/gui/ft-gui --demo       # demo shell: review layout and theme without calling services
 ./build/gui/ft-gui              # live mode: calls services and uses real devices
 
@@ -165,17 +186,35 @@ The Linux Release GUI preset corresponding to a release build is `release-gui`; 
 
 The QML interface calls `ft_core` and the services directly through the C++ backend
 registered with `qmlRegisterType` (`AppBackend` / `DeviceListModel`); it does not link Qt
-Widgets and does not use WebView / WebEngine. Device listing, getvar, wait, and
-flash/erase/reboot/backup/verify/restore entry points are all present. Operations that write
-to the device (flash/erase/restore) show the target, risks and image fingerprint after
-preflight, and only enable the confirm button after the confirmation checkbox is selected;
-reboot operations also preflight and require confirmation. Errors, busy progress, wait state
-and device switching all have UI feedback.
+Widgets and does not use WebView / WebEngine. Device detection is adaptive (1s active, 4s visible-idle, paused hidden/minimized and during
+writes or replay confirmation), single-flight shared across GUI/backend/AI, caches fastboot
+`getvar product` per serial+mode, and refreshes details only when the changed list affects the
+selected device. Device listing, getvar, wait, and
+flash/erase/reboot/backup/verify/restore entry points are all present. Direct
+flash/erase/backup/verify/restore/reboot and mode switches run right after service preflight
+and no longer pop a risk confirmation dialog (service-level confirmation tokens and
+pre-write re-checks remain; CLI behavior is unchanged). AI-initiated actions keep the
+confirmation dialog: every action confirms with one click on “确认” (high-risk flash/erase keep
+their risk level and warning; no risk checkbox and no typed phrase), and recipe replay confirms
+once before it starts.
+Errors, the non-modal top task capsule, bottom-right orange Toast warnings (recipe file SHA-256
+mismatch, direct flash fingerprint drift), wait state and device switching all have UI
+feedback; home-page device found/lost transitions use fade/slide animations.
+
+Device details and the AI context snapshot are isolated per connection mode: on an
+ADB ↔ Fastboot/FastbootD switch, old-mode fields are invalidated immediately; only the
+serial and the confirmed model/codename cache survive, other fields show “读取中” and are
+re-queried, and ADB build/Android/slot data never leaks into the fastboot snapshot. The top
+task capsule and bottom-right Toast are separate: the capsule shows running/success/failure for
+long-running tasks, while the Toast shows non-modal warnings (auto-hides after about 6
+seconds, can be closed manually); neither blocks page interaction.
 
 The sidebar entries for flash/erase/backup/verify/restore, Fastboot variables, wait for
 device, runtime log and About switch the full main-area page through a `Loader`, and the
-sidebar selection follows the current page; risk confirmation and message dialogs remain
-popups. System and hardware details are filled by `DeviceInfoService` through read-only
+sidebar selection follows the current page; modal dialogs are limited to AI/recipe-replay
+confirmations and message dialogs, while progress and results of long-running tasks are shown
+in the non-modal top capsule and warnings appear in bottom-right non-modal Toasts. System and
+hardware details are filled by `DeviceInfoService` through read-only
 `adb shell getprop`, `wm size`, `uname -r` and `getenforce`. The interface uses a dark glass
 theme: the sidebar and main cards use translucent deep blue (`Theme.card` opacity about 0.42,
 `Theme.sidebar` about 0.46) with cached background blur (`ShaderEffectSource` +
@@ -195,18 +234,44 @@ corresponding files under `third_party/` and `packaging/`.
 
 ![Liuguang About page (demo data)](docs/images/liuguang-about.png)
 
+### AI assistant, device archive and flash recipes
+
+The sidebar provides “AI 助手”, “设备档案” and “刷机配方”; AI settings are a settings panel opened from the gear at the top right of the AI assistant (left categories, right forms), with account/quota, API source/model, access level, prompt plugin, plugins, usage and runtime status, plus a first-use guide. The AI assistant uses
+the official Liuguang quota API by default (device registration, models/quota, GitHub login)
+and can switch to custom BYOK; the model sees only Liuguang's seven local tools and actions
+must pass `AiRiskDialog` (all actions confirm with one click on “确认”; high-risk
+`liuguang_flash`/`liuguang_erase` keep their risk level and warning). The settings panel offers
+standard/extended/full file access; switching to full access requires a second confirmation. Its plugin category lists installed DSH plugins in the embedded profile (name/version/description/enabled state), supports enabling/disabling (including the prompt plugin) and importing an unpacked local plugin directory; plugin failures never block AI assistant startup.
+The device archive page keeps the local device book (filtering, import/export, masked share
+card, redacted diagnostics bundle optionally uploaded for a receipt code). The flash recipe
+page supports recording, validation preview and replay: before replay files are resolved by
+reusing recorded paths whose SHA-256 matches, and the preview allows re-selecting a local
+file per entry (replay-only; the recipe JSON is never modified); a SHA-256 mismatch against
+the recipe record only shows an orange non-modal Toast warning and does not block replay,
+while missing/unreadable files are errors that require re-selection. Replay confirms once
+before starting (showing device/model/slot/steps/files/risk; high-risk recipes also confirm with one click on “确认”), waits for the device by serial and automatically transitions across
+ADB/Fastboot/FastbootD (entering fastboot when a step needs it), and fails only on a serial
+change (including a selection change after preview) or wait timeout (device selection is
+locked while confirming/replaying) — there are no per-step confirmations. Cloud
+sharing supports recipe upload/list/import-by-code/delete and diagnostics
+upload/fetch-by-receipt (0.2.0 client integrated).
+Release packages now ship a self-contained Node.js + DSH runtime and a clean `ai/dsh-home`
+template, initialized into the user data directory on first use. The official source uses
+its HTTPS endpoint by default; sending stays disabled until the device is signed in with
+GitHub and unlocks automatically after login.
+
 In live mode, after selecting an ADB device, internal storage / memory / battery level / CPU
 frequency are collected in real time by `DeviceMetricsService` (`adb shell`) and shown in
 the resources area; system and hardware details are collected by `DeviceInfoService` for
 brand, Android version, SoC, architecture, resolution, unlock/slot, build, SELinux and
 Bootloader state. Fastboot, unauthorized devices or no ADB device show explicit limits such
 as "Need an ADB device" instead of using demo data to impersonate live data. Quick actions
-are wired to the real services: system / Recovery use `adb reboot ...`, Fastboot continues to
-use `DeviceService::enter_fastboot`, and FastbootD uses `fastboot reboot fastboot` and
-requires the device to already be in fastboot state; before execution the device state and
-single selected device are checked and a risk confirmation is shown. EDL (9008) differs by
-device model and SoC and is explicitly unsupported; it is never pretended to execute (even
-`--demo` only shows a notice). Other reboot targets are simulated after confirmation in
+are wired to the real services: system / Recovery / FastbootD use the matching `adb reboot ...`
+or `fastboot reboot ...` command for the device's current mode, while Fastboot continues to
+use `DeviceService::enter_fastboot`; before execution the device state and single selected
+device are checked, then the action runs directly (no confirmation dialog). EDL (9008)
+differs by device model and SoC and is explicitly unsupported; it is never pretended to
+execute (even `--demo` only shows a notice). Other reboot targets are simulated directly in
 `--demo`. Qt 6 is used under **LGPLv3 with dynamic linking**; release packages must include
 the LGPLv3 text and Qt notices and keep Qt as replaceable dynamic libraries. See
 [third_party/README.md](third_party/README.md) for details.

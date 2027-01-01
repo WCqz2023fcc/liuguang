@@ -23,8 +23,13 @@ Rectangle {
   readonly property var utilityItems: [
     { key: "getvar", label: "Fastboot 变量", icon: "terminal" },
     { key: "wait", label: "等待设备", icon: "clock" },
+    { key: "device-archive", label: "设备档案", icon: "list" },
+    { key: "recipes", label: "刷机配方", icon: "flash" },
     { key: "logs", label: "运行日志", icon: "list" },
     { key: "about", label: "关于", icon: "info" }
+  ]
+  readonly property var aiItems: [
+    { key: "ai", label: "AI 助手", icon: "ai" }
   ]
 
   GlassBackdrop {
@@ -113,6 +118,16 @@ Rectangle {
           actionKey: "overview"
           active: root.activeKey === "overview"
           onClicked: function(key) { root.actionTriggered(key) }
+        }
+
+        Item { width: 1; height: 2 }
+
+        NavGroup {
+          theme: root.theme
+          title: "AI"
+          items: root.aiItems
+          activeKey: root.activeKey
+          onActionTriggered: function(key) { root.actionTriggered(key) }
         }
 
         Item { width: 1; height: 2 }

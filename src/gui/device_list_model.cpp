@@ -4,6 +4,13 @@
 
 namespace ft::gui {
 
+QString device_codename_display(const QString& codename, bool fastboot) {
+  if (!codename.isEmpty()) {
+    return codename;
+  }
+  return fastboot ? QStringLiteral("未知（fastboot）") : QStringLiteral("—");
+}
+
 DeviceListModel::DeviceListModel(QObject* parent) : QAbstractListModel(parent) {}
 
 int DeviceListModel::rowCount(const QModelIndex& parent) const {
@@ -31,7 +38,10 @@ QVariant DeviceListModel::data(const QModelIndex& index, int role) const {
     case FastbootRole:
       return record.fastboot;
     case LabelRole:
-      return QStringLiteral("%1  ·  %2").arg(record.serial, record.stateLabel);
+      return QStringLiteral("%1 · %2 · %3")
+          .arg(record.serial,
+               record.model.isEmpty() ? QStringLiteral("未知设备") : record.model,
+               record.stateLabel);
     default:
       return {};
   }

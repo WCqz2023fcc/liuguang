@@ -1291,7 +1291,7 @@ TEST(CliReboot, ConfirmedSystemRunsFakeAdb) {
   EXPECT_EQ(marker_text.find("reboot system"), std::string::npos);
 }
 
-TEST(CliReboot, FastbootdChecksStateAndRunsFakeFastboot) {
+TEST(CliReboot, FastbootdUsesCurrentModeCommand) {
   {
     FakeTools tools;
     const auto marker = tools.dir() / "reboot.marker";
@@ -1303,10 +1303,10 @@ TEST(CliReboot, FastbootdChecksStateAndRunsFakeFastboot) {
         run_ft({"reboot", "fastbootd", "--yes-i-know", "--json", "--adb-path", adb.string(),
                 "--fastboot-path", fastboot.string()});
     ASSERT_EQ(result.error, platform::ProcessError::None);
-    EXPECT_EQ(result.exit_code, 7);
+    ASSERT_EQ(result.exit_code, 0) << result.stdout_text;
     const auto document = nlohmann::json::parse(result.stdout_text);
-    EXPECT_EQ(json_string(document["error"]["code_name"]), "WrongDeviceState");
-    EXPECT_FALSE(std::filesystem::exists(marker));
+    EXPECT_EQ(json_string(document["target"]), "fastbootd");
+    EXPECT_NE(read_text_file(marker).find("-s SERIAL reboot fastboot"), std::string::npos);
   }
   {
     FakeTools tools;
@@ -1326,6 +1326,25 @@ TEST(CliReboot, FastbootdChecksStateAndRunsFakeFastboot) {
     EXPECT_EQ(json_string(document["target"]), "fastbootd");
     EXPECT_NE(read_text_file(marker).find("-s SERIAL reboot fastboot"), std::string::npos);
   }
+}
+
+TEST(CliReboot, ConfirmedSystemFromFastbootRunsFakeFastboot) {
+  FakeTools tools;
+  const auto marker = tools.dir() / "reboot.marker";
+  const auto adb = write_reboot_tool(tools, "adb", "List of devices attached\n", marker);
+  const auto fastboot =
+      write_reboot_tool(tools, "fastboot", "SERIAL\tfastboot\n", marker);
+
+  const auto result =
+      run_ft({"reboot", "system", "--yes-i-know", "--json", "--adb-path", adb.string(),
+              "--fastboot-path", fastboot.string()});
+  ASSERT_EQ(result.error, platform::ProcessError::None);
+  ASSERT_EQ(result.exit_code, 0) << result.stdout_text;
+  const auto document = nlohmann::json::parse(result.stdout_text);
+  EXPECT_EQ(json_string(document["target"]), "system");
+  const std::string marker_text = read_text_file(marker);
+  EXPECT_NE(marker_text.find("-s SERIAL reboot"), std::string::npos);
+  EXPECT_EQ(marker_text.find("reboot system"), std::string::npos);
 }
 
 TEST(CliReboot, MultipleDevicesWithoutSerialRefused) {

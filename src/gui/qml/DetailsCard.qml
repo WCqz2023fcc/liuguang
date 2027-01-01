@@ -43,7 +43,20 @@ Card {
       id: tableArea
       Layout.fillWidth: true
       Layout.fillHeight: true
-      visible: root.backend.hasDevice
+      // Found/lost device transitions cross-fade and slide instead of swapping
+      // the table and the empty state instantly.
+      opacity: root.backend.hasDevice ? 1 : 0
+      visible: opacity > 0.001
+      enabled: root.backend.hasDevice
+      Behavior on opacity {
+        NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+      }
+      transform: Translate {
+        y: root.backend.hasDevice ? 0 : 10
+        Behavior on y {
+          NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+        }
+      }
 
       Row {
         id: columnsRow
@@ -154,9 +167,20 @@ Card {
   }
 
   ColumnLayout {
+    id: emptyState
     anchors.centerIn: parent
     spacing: 8
-    visible: !root.backend.hasDevice
+    opacity: root.backend.hasDevice ? 0 : 1
+    visible: opacity > 0.001
+    Behavior on opacity {
+      NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+    }
+    transform: Translate {
+      y: root.backend.hasDevice ? -8 : 0
+      Behavior on y {
+        NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+      }
+    }
 
     AppIcon {
       name: "phone"

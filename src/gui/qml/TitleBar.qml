@@ -80,6 +80,36 @@ Rectangle {
 
     Item { Layout.fillWidth: true }
 
+    // Always-visible device selector. Single-device lists auto-select; with
+    // multiple devices the first device is the fallback and the last user
+    // choice is restored on the next refresh.
+    FtComboBox {
+      id: titleDeviceCombo
+      theme: root.theme
+      Layout.preferredWidth: 250
+      Layout.preferredHeight: 30
+      model: root.backend.devices
+      textRole: "label"
+      valueRole: "serial"
+      placeholderText: root.backend.deviceCount > 0 ? "请选择设备" : "未发现设备"
+      enabled: root.backend.deviceCount > 0 && !root.backend.busy
+
+      Component.onCompleted: currentIndex = root.backend.selectedIndex
+      onActivated: function(index) {
+        var serial = titleDeviceCombo.valueAt(index)
+        if (serial)
+          root.backend.selectDevice(serial)
+      }
+
+      Connections {
+        target: root.backend
+        function onSelectionChanged() {
+          if (titleDeviceCombo.currentIndex !== root.backend.selectedIndex)
+            titleDeviceCombo.currentIndex = root.backend.selectedIndex
+        }
+      }
+    }
+
     // Connection pill, mirroring the status bar information in a compact form.
     Rectangle {
       implicitWidth: connectionRow.implicitWidth + 20

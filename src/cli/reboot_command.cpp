@@ -23,8 +23,14 @@ int run_reboot(const RebootCommandOptions& options) {
     return core::exit_code_value(core::ErrorCode::Usage);
   }
 
+  // Dry-run and pre-confirmation output are static previews and do not query
+  // the device. Actual execution chooses the command family from the selected
+  // device's current mode in RebootService.
+  const domain::RebootMode preview_mode =
+      *target == domain::RebootTarget::Fastbootd ? domain::RebootMode::Fastboot
+                                                 : domain::RebootMode::Adb;
   auto initial_command = domain::build_reboot_command(
-      *target, options.tools, options.serial.value_or(std::string{}));
+      *target, preview_mode, options.tools, options.serial.value_or(std::string{}));
   if (!initial_command.ok()) {
     print_error(initial_command.error(), options.json);
     return core::exit_code_value(initial_command.error().code);

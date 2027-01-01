@@ -73,6 +73,7 @@ class ScriptedRunner {
           return next(adb_devices_, adb_devices_calls_);
         }
         if (has("reboot")) {
+          adb_reboot_arguments_.push_back(argv);
           return next(adb_reboot_, adb_reboot_calls_);
         }
         return ok_result();
@@ -105,6 +106,11 @@ class ScriptedRunner {
   std::size_t adb_reboot_calls() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return adb_reboot_calls_;
+  }
+
+  std::vector<std::vector<std::string>> adb_reboot_arguments() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return adb_reboot_arguments_;
   }
 
   std::size_t fastboot_getvar_calls() const {
@@ -140,6 +146,7 @@ class ScriptedRunner {
   std::vector<platform::ProcessResult> fastboot_devices_;
   std::vector<platform::ProcessResult> adb_reboot_;
   std::vector<platform::ProcessResult> fastboot_getvar_;
+  std::vector<std::vector<std::string>> adb_reboot_arguments_;
   std::vector<std::chrono::milliseconds> adb_timeouts_;
   std::vector<std::chrono::milliseconds> fastboot_timeouts_;
   std::vector<bool> fastboot_getvar_merge_flags_;
@@ -168,6 +175,13 @@ services::WaitOptions make_wait(std::chrono::milliseconds timeout,
   services::WaitOptions options;
   options.timeout = timeout;
   options.poll_interval = poll_interval;
+  return options;
+}
+
+services::ModeWaitOptions make_mode_wait(std::chrono::milliseconds timeout,
+                                         std::chrono::milliseconds poll_interval) {
+  services::ModeWaitOptions options;
+  options.wait = make_wait(timeout, poll_interval);
   return options;
 }
 
@@ -650,4 +664,524 @@ TEST(DeviceService, SelectUsesGroupedDevices) {
   ASSERT_TRUE(selected.ok()) << selected.error().message;
   EXPECT_EQ(selected.value().serial, "B");
   EXPECT_EQ(selected.value().state, domain::DeviceState::Offline);
+}
+
+TEST(DeviceService, WaitForModeReachesFastbootImmediately) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")},
+                        {ok_result("SERIAL\tfastboot\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot,
+                                      make_mode_wait(1000ms, 100ms));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& waited = result.value();
+  EXPECT_TRUE(waited.reached);
+  EXPECT_FALSE(waited.serial_changed);
+  EXPECT_TRUE(waited.changed_serial.empty());
+  EXPECT_FALSE(waited.timed_out);
+  EXPECT_EQ(waited.serial, "SERIAL");
+  EXPECT_EQ(waited.mode, services::DeviceWaitMode::Fastboot);
+  EXPECT_EQ(waited.polls, 1u);
+  ASSERT_TRUE(waited.device.has_value());
+  EXPECT_EQ(waited.device->state, domain::DeviceState::Fastboot);
+  ASSERT_EQ(waited.devices.size(), 1u);
+  EXPECT_TRUE(waited.warnings.empty());
+  EXPECT_TRUE(clock.sleeps.empty());
+  EXPECT_EQ(runner.adb_reboot_calls(), 0u);
+}
+
+TEST(DeviceService, WaitForModeAcceptsFastbootdForFastbootMode) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")},
+                        {ok_result("SERIAL\tfastbootd\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot,
+                                      make_mode_wait(1000ms, 100ms));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(result.value().reached);
+  EXPECT_EQ(result.value().polls, 1u);
+  ASSERT_TRUE(result.value().device.has_value());
+  EXPECT_EQ(result.value().device->state, domain::DeviceState::Fastbootd);
+}
+
+TEST(DeviceService, WaitForModeAdbMatchesAllAdbSideStates) {
+  for (const char* token : {"device", "recovery", "sideload", "unauthorized", "offline",
+                            "authorizing"}) {
+    ScriptedRunner runner(
+        {ok_result(std::string("List of devices attached\nSERIAL\t") + token + "\n")},
+        {ok_result("")});
+    FakeClock clock;
+    auto service = make_service(runner, clock);
+
+    auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Adb,
+                                        make_mode_wait(500ms, 100ms));
+    ASSERT_TRUE(result.ok()) << token << ": " << result.error().message;
+    EXPECT_TRUE(result.value().reached) << token;
+    EXPECT_EQ(result.value().polls, 1u) << token;
+    ASSERT_TRUE(result.value().device.has_value()) << token;
+  }
+}
+
+TEST(DeviceService, WaitForModeAdbMatchesGroupWithAdbTransport) {
+  ScriptedRunner runner({ok_result("List of devices attached\nSERIAL\tdevice\n")},
+                        {ok_result("SERIAL\tfastboot\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Adb,
+                                      make_mode_wait(500ms, 100ms));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(result.value().reached);
+  EXPECT_EQ(result.value().polls, 1u);
+  ASSERT_TRUE(result.value().device.has_value());
+  EXPECT_EQ(result.value().device->state, domain::DeviceState::Unknown);
+  ASSERT_FALSE(result.value().warnings.empty());
+}
+
+TEST(DeviceService, WaitForModeAnyMatchesReadyStatesOnly) {
+  {
+    ScriptedRunner runner({ok_result("List of devices attached\n")},
+                          {ok_result("SERIAL\tfastboot\n")});
+    FakeClock clock;
+    auto service = make_service(runner, clock);
+    auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Any,
+                                        make_mode_wait(500ms, 100ms));
+    ASSERT_TRUE(result.ok()) << result.error().message;
+    EXPECT_TRUE(result.value().reached);
+    EXPECT_EQ(result.value().mode, services::DeviceWaitMode::Any);
+  }
+  {
+    ScriptedRunner runner(
+        {ok_result("List of devices attached\nSERIAL\trecovery\n")}, {ok_result("")});
+    FakeClock clock;
+    auto service = make_service(runner, clock);
+    auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Any,
+                                        make_mode_wait(500ms, 100ms));
+    ASSERT_TRUE(result.ok()) << result.error().message;
+    EXPECT_TRUE(result.value().reached);
+  }
+  {
+    ScriptedRunner runner(
+        {ok_result("List of devices attached\nSERIAL\tunauthorized\n")},
+        {ok_result("")});
+    FakeClock clock;
+    auto service = make_service(runner, clock);
+    auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Any,
+                                        make_mode_wait(250ms, 100ms));
+    ASSERT_TRUE(result.ok()) << result.error().message;
+    EXPECT_FALSE(result.value().reached);
+    EXPECT_TRUE(result.value().timed_out);
+    EXPECT_EQ(result.value().polls, 3u);
+    ASSERT_TRUE(result.value().device.has_value());
+    EXPECT_EQ(result.value().device->state, domain::DeviceState::Unauthorized);
+  }
+}
+
+TEST(DeviceService, WaitForModeAutoEntersFastbootFromAdbOnce) {
+  ScriptedRunner runner(
+      {ok_result("List of devices attached\nSERIAL\tdevice\n"),
+       ok_result("List of devices attached\nSERIAL\tdevice\n"),
+       ok_result("List of devices attached\n")},
+      {ok_result(""), ok_result(""), ok_result("SERIAL\tfastboot\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(2000ms, 100ms);
+  options.auto_enter_fastboot = true;
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(result.value().reached);
+  EXPECT_FALSE(result.value().timed_out);
+  EXPECT_EQ(result.value().polls, 3u);
+  ASSERT_TRUE(result.value().device.has_value());
+  EXPECT_EQ(result.value().device->state, domain::DeviceState::Fastboot);
+  EXPECT_EQ(runner.adb_reboot_calls(), 1u);
+  const auto reboot_arguments = runner.adb_reboot_arguments();
+  ASSERT_EQ(reboot_arguments.size(), 1u);
+  EXPECT_EQ(reboot_arguments[0],
+            (std::vector<std::string>{"adb", "-s", "SERIAL", "reboot", "bootloader"}));
+  ASSERT_EQ(clock.sleeps.size(), 2u);
+  EXPECT_EQ(clock.sleeps[0].count(), 100);
+  EXPECT_EQ(clock.sleeps[1].count(), 100);
+}
+
+TEST(DeviceService, WaitForModeAutoEnterSkipsUnauthorizedAndOfflineTargets) {
+  for (const char* token : {"unauthorized", "offline", "authorizing"}) {
+    ScriptedRunner runner(
+        {ok_result(std::string("List of devices attached\nSERIAL\t") + token + "\n")},
+        {ok_result("")});
+    FakeClock clock;
+    auto service = make_service(runner, clock);
+    auto options = make_mode_wait(250ms, 100ms);
+    options.auto_enter_fastboot = true;
+
+    auto result =
+        service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+    ASSERT_TRUE(result.ok()) << token << ": " << result.error().message;
+    EXPECT_FALSE(result.value().reached) << token;
+    EXPECT_TRUE(result.value().timed_out) << token;
+    EXPECT_EQ(result.value().polls, 3u) << token;
+    EXPECT_EQ(runner.adb_reboot_calls(), 0u) << token;
+    ASSERT_TRUE(result.value().device.has_value()) << token;
+  }
+}
+
+TEST(DeviceService, WaitForModeAutoEnterDoesNotRunWhenAlreadyFastboot) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")},
+                        {ok_result("SERIAL\tfastboot\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(1000ms, 100ms);
+  options.auto_enter_fastboot = true;
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(result.value().reached);
+  EXPECT_EQ(runner.adb_reboot_calls(), 0u);
+  EXPECT_TRUE(clock.sleeps.empty());
+}
+
+TEST(DeviceService, WaitForModeAutoEnterReturnsRebootFailure) {
+  ScriptedRunner runner({ok_result("List of devices attached\nSERIAL\tdevice\n")},
+                        {ok_result("")});
+  auto failed_reboot = ok_result("");
+  failed_reboot.exit_code = 1;
+  failed_reboot.stderr_text = "adb: reboot failed\n";
+  runner.set_adb_reboot_results({failed_reboot});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(2000ms, 100ms);
+  options.auto_enter_fastboot = true;
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, core::ErrorCode::NonZeroExit);
+  EXPECT_EQ(runner.adb_reboot_calls(), 1u);
+  EXPECT_TRUE(clock.sleeps.empty());
+}
+
+TEST(DeviceService, WaitForModePollsWhileWrongModeIsPresent) {
+  ScriptedRunner runner({ok_result("List of devices attached\nSERIAL\tdevice\n")},
+                        {ok_result("")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot,
+                                      make_mode_wait(250ms, 100ms));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& waited = result.value();
+  EXPECT_FALSE(waited.reached);
+  EXPECT_TRUE(waited.timed_out);
+  EXPECT_FALSE(waited.serial_changed);
+  EXPECT_EQ(waited.polls, 3u);
+  ASSERT_TRUE(waited.device.has_value());
+  EXPECT_EQ(waited.device->state, domain::DeviceState::AdbDevice);
+  ASSERT_EQ(waited.devices.size(), 1u);
+  ASSERT_EQ(clock.sleeps.size(), 3u);
+  EXPECT_EQ(clock.sleeps[0].count(), 100);
+  EXPECT_EQ(clock.sleeps[1].count(), 100);
+  EXPECT_EQ(clock.sleeps[2].count(), 50);
+}
+
+TEST(DeviceService, WaitForModeTimesOutWithEmptyDeviceList) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")}, {ok_result("")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot,
+                                      make_mode_wait(250ms, 100ms));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& waited = result.value();
+  EXPECT_FALSE(waited.reached);
+  EXPECT_TRUE(waited.timed_out);
+  EXPECT_FALSE(waited.serial_changed);
+  EXPECT_EQ(waited.polls, 3u);
+  EXPECT_TRUE(waited.devices.empty());
+  EXPECT_FALSE(waited.device.has_value());
+  EXPECT_TRUE(waited.warnings.empty());
+  ASSERT_EQ(clock.sleeps.size(), 3u);
+  EXPECT_EQ(clock.sleeps[2].count(), 50);
+}
+
+TEST(DeviceService, WaitForModeReturnsSerialChangeImmediatelyWithObservation) {
+  ScriptedRunner runner({ok_result("List of devices attached\nOTHER\tdevice\n")},
+                        {ok_result("OTHER\tfastboot\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(5000ms, 100ms);
+  options.require_leave = true;
+  options.previous_state_token = "fastboot";
+
+  auto result =
+      service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& waited = result.value();
+  EXPECT_FALSE(waited.reached);
+  EXPECT_TRUE(waited.serial_changed);
+  EXPECT_EQ(waited.changed_serial, "OTHER");
+  EXPECT_FALSE(waited.timed_out);
+  EXPECT_EQ(waited.serial, "SERIAL");
+  EXPECT_EQ(waited.polls, 1u);
+  EXPECT_FALSE(waited.device.has_value());
+  ASSERT_EQ(waited.devices.size(), 1u);
+  EXPECT_EQ(waited.devices[0].serial, "OTHER");
+  ASSERT_FALSE(waited.warnings.empty());
+  EXPECT_NE(waited.warnings[0].find("OTHER"), std::string::npos);
+  EXPECT_TRUE(clock.sleeps.empty());
+}
+
+TEST(DeviceService, WaitForModeSerialChangePicksDeterministicSerial) {
+  ScriptedRunner runner(
+      {ok_result("List of devices attached\nZULU\tdevice\nALPHA\tdevice\n")}, {ok_result("")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot,
+                                      make_mode_wait(5000ms, 100ms));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(result.value().serial_changed);
+  EXPECT_EQ(result.value().changed_serial, "ALPHA");
+  ASSERT_EQ(result.value().devices.size(), 2u);
+  EXPECT_TRUE(clock.sleeps.empty());
+}
+
+TEST(DeviceService, WaitForModeCancellationStopsBeforeObservation) {
+  ScriptedRunner runner({ok_result("List of devices attached\nSERIAL\tdevice\n")},
+                        {ok_result("")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(5000ms, 100ms);
+  options.cancelled = [] { return true; };
+
+  auto result =
+      service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, core::ErrorCode::Cancelled);
+  EXPECT_EQ(runner.adb_calls(), 0u);
+  EXPECT_TRUE(clock.sleeps.empty());
+}
+
+TEST(DeviceService, WaitForModeChecksCancellationEveryLoop) {
+  ScriptedRunner runner({ok_result("List of devices attached\nSERIAL\tdevice\n"),
+                         ok_result("List of devices attached\nSERIAL\tdevice\n")},
+                        {ok_result(""), ok_result("")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(5000ms, 100ms);
+  int checks = 0;
+  options.cancelled = [&checks] { return checks++ >= 1; };
+
+  auto result =
+      service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, core::ErrorCode::Cancelled);
+  EXPECT_EQ(runner.adb_calls(), 1u);
+  ASSERT_EQ(clock.sleeps.size(), 1u);
+}
+
+TEST(DeviceService, WaitForModeReturnsOriginalErrorAfterFourConsecutiveFailures) {
+  ScriptedRunner runner({tool_not_found()}, {ok_result("")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot,
+                                      make_mode_wait(5000ms, 100ms));
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, core::ErrorCode::ToolNotFound);
+  EXPECT_NE(result.error().message.find("adb is not available"), std::string::npos);
+  EXPECT_EQ(runner.adb_calls(), 4u);
+  EXPECT_EQ(runner.fastboot_calls(), 4u);
+  ASSERT_EQ(clock.sleeps.size(), 3u);
+  EXPECT_EQ(clock.sleeps[0].count(), 100);
+}
+
+TEST(DeviceService, WaitForModeReturnsTimeoutWhenDeadlineCutsOffFourthFailure) {
+  FakeClock clock;
+  std::mutex mutex;
+  int adb_calls = 0;
+  platform::Runner runner = [&](const std::vector<std::string>& argv,
+                                const platform::ProcessOptions&) {
+    if (argv.front() == "fastboot") {
+      return ok_result("");
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    ++adb_calls;
+    if (adb_calls <= 3) {
+      return tool_not_found();
+    }
+    // The fourth observation is cut off by the overall deadline.
+    clock.now += std::chrono::milliseconds{50};
+    platform::ProcessResult result;
+    result.error = platform::ProcessError::Timeout;
+    result.detail = "timed out after 50 ms";
+    return result;
+  };
+
+  auto service = services::DeviceService(
+      runner, [&clock] { return clock.now; },
+      [&clock](std::chrono::milliseconds duration) {
+        clock.sleeps.push_back(duration);
+        clock.now += duration;
+      });
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot,
+                                      make_mode_wait(350ms, 100ms));
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_FALSE(result.value().reached);
+  EXPECT_TRUE(result.value().timed_out);
+  EXPECT_EQ(result.value().polls, 4u);
+}
+
+TEST(DeviceService, WaitForModeRejectsInvalidArgumentsBeforeRunningTools) {
+  ScriptedRunner runner({}, {});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+
+  auto bad_serial =
+      service.wait_for_mode("bad serial", services::DeviceWaitMode::Adb,
+                            make_mode_wait(1000ms, 100ms));
+  ASSERT_FALSE(bad_serial.ok());
+  EXPECT_EQ(bad_serial.error().code, core::ErrorCode::Usage);
+
+  auto bad_poll =
+      service.wait_for_mode("SERIAL", services::DeviceWaitMode::Adb,
+                            make_mode_wait(1000ms, 50ms));
+  ASSERT_FALSE(bad_poll.ok());
+  EXPECT_EQ(bad_poll.error().code, core::ErrorCode::Usage);
+
+  auto bad_timeout =
+      service.wait_for_mode("SERIAL", services::DeviceWaitMode::Adb,
+                            make_mode_wait(-1ms, 100ms));
+  ASSERT_FALSE(bad_timeout.ok());
+  EXPECT_EQ(bad_timeout.error().code, core::ErrorCode::Usage);
+
+  services::ModeWaitOptions auto_options;
+  auto_options.auto_enter_fastboot = true;
+  auto bad_serial_auto =
+      service.wait_for_mode("bad serial", services::DeviceWaitMode::Fastboot, auto_options);
+  ASSERT_FALSE(bad_serial_auto.ok());
+  EXPECT_EQ(bad_serial_auto.error().code, core::ErrorCode::Usage);
+  EXPECT_EQ(runner.adb_calls(), 0u);
+  EXPECT_EQ(runner.fastboot_calls(), 0u);
+}
+
+TEST(DeviceService, WaitForModeRequireLeaveKeepsPollingWhenTargetAlreadyMatches) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")},
+                        {ok_result("SERIAL\tfastboot\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(250ms, 100ms);
+  options.require_leave = true;
+  options.previous_state_token = "fastboot";
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& waited = result.value();
+  EXPECT_FALSE(waited.reached);
+  EXPECT_TRUE(waited.timed_out);
+  EXPECT_FALSE(waited.serial_changed);
+  EXPECT_EQ(waited.polls, 3u);
+  ASSERT_TRUE(waited.device.has_value());
+  EXPECT_EQ(waited.device->state, domain::DeviceState::Fastboot);
+  ASSERT_EQ(clock.sleeps.size(), 3u);
+  EXPECT_EQ(clock.sleeps[2].count(), 50);
+}
+
+TEST(DeviceService, WaitForModeRequireLeaveAcceptsAfterAbsence) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")},
+                        {ok_result(""), ok_result("SERIAL\tfastboot\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(1000ms, 100ms);
+  options.require_leave = true;
+  options.previous_state_token = "fastboot";
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(result.value().reached);
+  EXPECT_FALSE(result.value().timed_out);
+  EXPECT_EQ(result.value().polls, 2u);
+  ASSERT_EQ(clock.sleeps.size(), 1u);
+  EXPECT_EQ(clock.sleeps[0].count(), 100);
+}
+
+TEST(DeviceService, WaitForModeRequireLeaveAcceptsAfterStateTokenChange) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")},
+                        {ok_result("SERIAL\tfastboot\n"), ok_result("SERIAL\tfastbootd\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(1000ms, 100ms);
+  options.require_leave = true;
+  options.previous_state_token = "fastboot";
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto& waited = result.value();
+  EXPECT_TRUE(waited.reached);
+  EXPECT_FALSE(waited.timed_out);
+  EXPECT_EQ(waited.polls, 2u);
+  ASSERT_TRUE(waited.device.has_value());
+  EXPECT_EQ(waited.device->state, domain::DeviceState::Fastbootd);
+  ASSERT_EQ(clock.sleeps.size(), 1u);
+  EXPECT_EQ(clock.sleeps[0].count(), 100);
+}
+
+TEST(DeviceService, WaitForModeRequireLeaveTimesOutWhenTargetNeverLeaves) {
+  ScriptedRunner runner({ok_result("List of devices attached\nSERIAL\tdevice\n")},
+                        {ok_result("")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(250ms, 100ms);
+  options.require_leave = true;
+  options.previous_state_token = "device";
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Adb, options);
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_FALSE(result.value().reached);
+  EXPECT_TRUE(result.value().timed_out);
+  EXPECT_FALSE(result.value().serial_changed);
+  EXPECT_EQ(result.value().polls, 3u);
+  ASSERT_TRUE(result.value().device.has_value());
+  EXPECT_EQ(result.value().device->state, domain::DeviceState::AdbDevice);
+  ASSERT_EQ(clock.sleeps.size(), 3u);
+  EXPECT_EQ(clock.sleeps[2].count(), 50);
+}
+
+TEST(DeviceService, WaitForModeRequireLeaveWithEmptyPreviousTokenAcceptsMatch) {
+  ScriptedRunner runner({ok_result("List of devices attached\n")},
+                        {ok_result("SERIAL\tfastboot\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(1000ms, 100ms);
+  options.require_leave = true;
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(result.value().reached);
+  EXPECT_EQ(result.value().polls, 1u);
+  EXPECT_TRUE(clock.sleeps.empty());
+}
+
+TEST(DeviceService, WaitForModeAutoEnterInteractsWithRequireLeave) {
+  ScriptedRunner runner(
+      {ok_result("List of devices attached\nSERIAL\tdevice\n"),
+       ok_result("List of devices attached\nSERIAL\tdevice\n"),
+       ok_result("List of devices attached\n")},
+      {ok_result(""), ok_result(""), ok_result("SERIAL\tfastboot\n")});
+  FakeClock clock;
+  auto service = make_service(runner, clock);
+  auto options = make_mode_wait(2000ms, 100ms);
+  options.auto_enter_fastboot = true;
+  options.require_leave = true;
+  options.previous_state_token = "device";
+
+  auto result = service.wait_for_mode("SERIAL", services::DeviceWaitMode::Fastboot, options);
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  EXPECT_TRUE(result.value().reached);
+  EXPECT_FALSE(result.value().timed_out);
+  EXPECT_EQ(result.value().polls, 3u);
+  EXPECT_EQ(runner.adb_reboot_calls(), 1u);
+  ASSERT_EQ(clock.sleeps.size(), 2u);
 }

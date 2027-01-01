@@ -115,6 +115,98 @@ core::Result<domain::DeviceGroup> require_fastboot_device(
   return device;
 }
 
+bool state_is_adb_side(domain::DeviceState state) {
+  switch (state) {
+    case domain::DeviceState::AdbDevice:
+    case domain::DeviceState::Recovery:
+    case domain::DeviceState::Sideload:
+    case domain::DeviceState::Unauthorized:
+    case domain::DeviceState::Offline:
+    case domain::DeviceState::Authorizing:
+      return true;
+    case domain::DeviceState::Unknown:
+    case domain::DeviceState::Fastboot:
+    case domain::DeviceState::Fastbootd:
+    case domain::DeviceState::Host:
+      return false;
+  }
+  return false;
+}
+
+bool state_is_ready(domain::DeviceState state) {
+  switch (state) {
+    case domain::DeviceState::AdbDevice:
+    case domain::DeviceState::Recovery:
+    case domain::DeviceState::Sideload:
+    case domain::DeviceState::Fastboot:
+    case domain::DeviceState::Fastbootd:
+      return true;
+    case domain::DeviceState::Unknown:
+    case domain::DeviceState::Offline:
+    case domain::DeviceState::Unauthorized:
+    case domain::DeviceState::Authorizing:
+    case domain::DeviceState::Host:
+      return false;
+  }
+  return false;
+}
+
+bool mode_matches(const domain::DeviceGroup& device, DeviceWaitMode mode) {
+  switch (mode) {
+    case DeviceWaitMode::Any:
+      return state_is_ready(device.state);
+    case DeviceWaitMode::Adb:
+      return state_is_adb_side(device.state) ||
+             device.has_transport(domain::DeviceTransport::Adb);
+    case DeviceWaitMode::Fastboot:
+      return device.state == domain::DeviceState::Fastboot ||
+             device.state == domain::DeviceState::Fastbootd;
+  }
+  return false;
+}
+
+// A device is ready for `adb reboot bootloader` only in a state that can
+// actually execute the command: unauthorized/offline/authorizing targets keep
+// polling until the user resolves them.
+bool adb_ready_for_reboot(const domain::DeviceGroup& device) {
+  if (!device.has_transport(domain::DeviceTransport::Adb)) {
+    return false;
+  }
+  return device.state == domain::DeviceState::AdbDevice ||
+         device.state == domain::DeviceState::Recovery ||
+         device.state == domain::DeviceState::Sideload;
+}
+
+// True when the observed state token(s) no longer match the token seen before
+// a reboot. Both raw tool tokens and the canonical state name are compared so
+// e.g. raw "bootloader" still matches canonical "fastboot".
+bool observed_state_differs(const domain::DeviceGroup& device,
+                            std::string_view previous_state_token) {
+  if (previous_state_token.empty()) {
+    return !device.observations.empty();
+  }
+  if (domain::to_string(device.state) == previous_state_token) {
+    return false;
+  }
+  for (const domain::Device& observation : device.observations) {
+    if (!observation.raw_state.empty() &&
+        observation.raw_state == previous_state_token) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string first_observed_serial(const std::vector<domain::DeviceGroup>& devices) {
+  std::vector<std::string> serials;
+  serials.reserve(devices.size());
+  for (const domain::DeviceGroup& device : devices) {
+    serials.push_back(device.serial);
+  }
+  std::sort(serials.begin(), serials.end());
+  return serials.empty() ? std::string() : serials.front();
+}
+
 }  // namespace
 
 DeviceService::DeviceService(platform::Runner runner, NowFn now, SleepFn sleep)
@@ -131,13 +223,15 @@ DeviceService::DeviceService(platform::Runner runner, NowFn now, SleepFn sleep)
 }
 
 core::Result<DeviceEnumeration> DeviceService::enumerate(
-    const domain::ToolPaths& tools, const platform::ProcessOptions& process) const {
-  return enumerator_.enumerate(tools, process);
+    const domain::ToolPaths& tools, const platform::ProcessOptions& process,
+    bool resolve_fastboot_codenames) const {
+  return enumerator_.enumerate(tools, process, resolve_fastboot_codenames);
 }
 
 core::Result<DeviceList> DeviceService::list(const domain::ToolPaths& tools,
-                                             const platform::ProcessOptions& process) const {
-  auto enumerated = enumerator_.enumerate(tools, process);
+                                             const platform::ProcessOptions& process,
+                                             bool resolve_fastboot_codenames) const {
+  auto enumerated = enumerator_.enumerate(tools, process, resolve_fastboot_codenames);
   if (!enumerated.ok()) {
     return enumerated.error();
   }
@@ -182,6 +276,126 @@ core::Result<WaitResult> DeviceService::wait_for(const std::string& serial,
         return device != nullptr && domain::group_matches(*device, target);
       },
       options);
+}
+
+core::Result<ModeWaitResult> DeviceService::wait_for_mode(
+    const std::string& serial, DeviceWaitMode mode,
+    const ModeWaitOptions& options) const {
+  if (const auto invalid = validate_serial(serial)) {
+    return *invalid;
+  }
+  if (const auto invalid = validate_wait_options(options.wait)) {
+    return *invalid;
+  }
+
+  ModeWaitResult result;
+  result.serial = serial;
+  result.mode = mode;
+
+  const bool has_deadline = options.wait.timeout.count() > 0;
+  const auto start = now_();
+  const auto deadline = start + options.wait.timeout;
+  int consecutive_failures = 0;
+  // Without require_leave the target may match on the first observation.
+  bool left_previous_state = !options.require_leave;
+  bool reboot_requested = false;
+
+  for (;;) {
+    if (options.cancelled && options.cancelled()) {
+      return core::Error{core::ErrorCode::Cancelled,
+                         "wait for device mode was cancelled",
+                         "start the operation again when ready"};
+    }
+    if (has_deadline && now_() >= deadline) {
+      result.timed_out = true;
+      return result;
+    }
+
+    platform::ProcessOptions observation_process = options.wait.process;
+    if (has_deadline) {
+      const auto remaining = deadline - now_();
+      if (remaining <= std::chrono::milliseconds::zero()) {
+        result.timed_out = true;
+        return result;
+      }
+      const auto remaining_ms = std::chrono::ceil<std::chrono::milliseconds>(remaining);
+      if (observation_process.timeout.count() <= 0 ||
+          observation_process.timeout > remaining_ms) {
+        observation_process.timeout = remaining_ms;
+      }
+    }
+
+    auto observed = list(options.wait.tools, observation_process);
+    ++result.polls;
+    if (!observed.ok()) {
+      if (observed.error().code == core::ErrorCode::Cancelled) {
+        return observed.error();
+      }
+      // A failure caused by the overall deadline is a timeout result, not an
+      // observation error, even when it is the fourth consecutive failure.
+      if (has_deadline && now_() >= deadline) {
+        result.timed_out = true;
+        return result;
+      }
+      ++consecutive_failures;
+      if (consecutive_failures > kMaxConsecutiveObservationFailures) {
+        return observed.error();
+      }
+    } else {
+      consecutive_failures = 0;
+      result.warnings = std::move(observed.value().warnings);
+      result.devices = std::move(observed.value().devices);
+
+      const domain::DeviceGroup* device = domain::find_device(result.devices, serial);
+      if (device == nullptr) {
+        result.device.reset();
+        left_previous_state = true;
+        if (!result.devices.empty()) {
+          result.serial_changed = true;
+          result.changed_serial = first_observed_serial(result.devices);
+          return result;
+        }
+      } else {
+        result.device = *device;
+        if (!left_previous_state &&
+            observed_state_differs(*device, options.previous_state_token)) {
+          left_previous_state = true;
+        }
+        if (left_previous_state && mode_matches(*device, mode)) {
+          result.reached = true;
+          return result;
+        }
+        if (mode == DeviceWaitMode::Fastboot && options.auto_enter_fastboot &&
+            !reboot_requested && adb_ready_for_reboot(*device)) {
+          reboot_requested = true;
+          domain::AdbCommandBuilder adb(options.wait.tools.adb);
+          adb.serial(serial);
+          const domain::Command reboot_command = adb.reboot("bootloader");
+          auto reboot = run_tool(runner_, reboot_command.argv, options.wait.process,
+                                 "adb", "--adb-path");
+          if (!reboot.ok()) {
+            return reboot.error();
+          }
+        }
+      }
+    }
+
+    if (has_deadline) {
+      const auto remaining = deadline - now_();
+      if (remaining <= std::chrono::milliseconds::zero()) {
+        result.timed_out = true;
+        return result;
+      }
+      auto interval = options.wait.poll_interval;
+      const auto remaining_ms = std::chrono::ceil<std::chrono::milliseconds>(remaining);
+      if (interval > remaining_ms) {
+        interval = remaining_ms;
+      }
+      sleep_(interval);
+    } else {
+      sleep_(options.wait.poll_interval);
+    }
+  }
 }
 
 core::Result<WaitResult> DeviceService::enter_fastboot(const std::string& serial,

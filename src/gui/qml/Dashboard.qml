@@ -38,14 +38,15 @@ Item {
           font.pixelSize: root.theme.fontTitle
           font.weight: Font.DemiBold
         }
-        Text {
+        AnimatedText {
           text: root.backend.hasDevice
                 ? root.backend.selectedModel + " · " + root.backend.selectedStateLabel
                 : (root.backend.deviceCount > 0 ? "请选择目标设备"
                                                 : "连接设备并刷新以读取信息")
           color: root.theme.textSecondary
-          font.pixelSize: root.theme.fontSmall
+          pixelSize: root.theme.fontSmall
           elide: Text.ElideRight
+          maximumLineCount: 1
           Layout.fillWidth: true
           Layout.leftMargin: 2
           Layout.alignment: Qt.AlignVCenter

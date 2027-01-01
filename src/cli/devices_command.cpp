@@ -32,7 +32,7 @@ int run_devices(const DevicesOptions& options) {
 
   services::DeviceService service;
   if (!options.serial) {
-    auto result = service.enumerate(options.tools, process_options);
+    auto result = service.enumerate(options.tools, process_options, true);
     if (!result.ok()) {
       print_error(result.error(), options.json);
       return core::exit_code_value(result.error().code);
@@ -48,7 +48,7 @@ int run_devices(const DevicesOptions& options) {
     return 0;
   }
 
-  auto listed = service.list(options.tools, process_options);
+  auto listed = service.list(options.tools, process_options, true);
   if (!listed.ok()) {
     print_error(listed.error(), options.json);
     return core::exit_code_value(listed.error().code);

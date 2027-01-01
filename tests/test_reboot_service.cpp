@@ -261,33 +261,62 @@ TEST(RebootService, FastbootdAllowsFastbootdState) {
             (std::vector<std::string>{"fastboot", "-s", "SERIAL", "reboot", "fastboot"}));
 }
 
-TEST(RebootService, FastbootdRejectsAdbDeviceWithoutRunningCommand) {
+TEST(RebootService, FastbootdFromAdbUsesAdbRebootFastboot) {
   RebootRunner runner;
   services::RebootService service(runner.fn());
   const auto request =
       confirmed_request("SERIAL", domain::RebootTarget::Fastbootd, "SERIAL");
 
   const auto result = service.reboot(request, {}, processes());
-  ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ErrorCode::WrongDeviceState);
-  EXPECT_NE(result.error().message.find("not fastboot"), std::string::npos);
-  EXPECT_TRUE(runner.reboot_calls().empty());
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto reboots = runner.reboot_calls();
+  ASSERT_EQ(reboots.size(), 1U);
+  EXPECT_EQ(reboots[0], (std::vector<std::string>{"adb", "-s", "SERIAL", "reboot",
+                                                  "fastboot"}));
 }
 
-TEST(RebootService, AdbTargetsRejectFastbootDevice) {
+TEST(RebootService, FastbootModeTargetsUseFastbootCommands) {
+  const std::vector<std::pair<domain::RebootTarget, std::vector<std::string>>> cases{
+      {domain::RebootTarget::System, {"fastboot", "-s", "SERIAL", "reboot"}},
+      {domain::RebootTarget::Recovery,
+       {"fastboot", "-s", "SERIAL", "reboot", "recovery"}},
+      {domain::RebootTarget::Bootloader,
+       {"fastboot", "-s", "SERIAL", "reboot", "bootloader"}},
+      {domain::RebootTarget::Fastbootd,
+       {"fastboot", "-s", "SERIAL", "reboot", "fastboot"}},
+  };
+  for (const auto& [target, expected] : cases) {
+    RebootRunner runner;
+    runner.set_adb_devices("List of devices attached\n");
+    runner.set_fastboot_devices("SERIAL\tfastboot\n");
+    services::RebootService service(runner.fn());
+    services::RebootRequest request;
+    request.serial = "SERIAL";
+    request.target = target;
+
+    const auto result =
+        service.prepare_reboot(request, {}, processes().observe);
+    ASSERT_TRUE(result.ok()) << domain::to_string(target) << ": "
+                             << result.error().message;
+    EXPECT_EQ(result.value().mode, domain::RebootMode::Fastboot);
+    EXPECT_EQ(result.value().command.argv, expected);
+    EXPECT_TRUE(runner.reboot_calls().empty());
+  }
+}
+
+TEST(RebootService, FastbootSystemRebootExecutesPlainFastbootReboot) {
   RebootRunner runner;
   runner.set_adb_devices("List of devices attached\n");
   runner.set_fastboot_devices("SERIAL\tfastboot\n");
   services::RebootService service(runner.fn());
-  services::RebootRequest request;
-  request.serial = "SERIAL";
-  request.target = domain::RebootTarget::System;
+  const auto request =
+      confirmed_request("SERIAL", domain::RebootTarget::System, "SERIAL");
 
-  const auto result = service.prepare_reboot(request, {}, processes().observe);
-  ASSERT_FALSE(result.ok());
-  EXPECT_EQ(result.error().code, core::ErrorCode::WrongDeviceState);
-  EXPECT_NE(result.error().message.find("not an ADB device"), std::string::npos);
-  EXPECT_TRUE(runner.reboot_calls().empty());
+  const auto result = service.reboot(request, {}, processes());
+  ASSERT_TRUE(result.ok()) << result.error().message;
+  const auto reboots = runner.reboot_calls();
+  ASSERT_EQ(reboots.size(), 1U);
+  EXPECT_EQ(reboots[0], (std::vector<std::string>{"fastboot", "-s", "SERIAL", "reboot"}));
 }
 
 TEST(RebootService, AdbTargetsAcceptRecoveryAndSideloadStates) {

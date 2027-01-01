@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Liuguang assistant prompt",
+    "description": "Adds Liuguang's flashing-assistant instructions to every session's system prompt. The instructions refer to Liuguang-provided tools; this bundle adds no UI or tools and makes no network requests. Disable it with enabled: false in the plugin row's profile patch, or switch off the plugin row."
+  }
+}

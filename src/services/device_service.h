@@ -46,6 +46,47 @@ struct WaitResult {
   std::size_t polls = 0;
 };
 
+enum class DeviceWaitMode {
+  Any,
+  Adb,
+  Fastboot,
+};
+
+struct ModeWaitOptions {
+  WaitOptions wait;
+  // Only used with DeviceWaitMode::Fastboot: when the target is in a ready ADB
+  // state, run `adb -s <serial> reboot bootloader` once and keep polling.
+  bool auto_enter_fastboot = false;
+  // Checked at the start of every poll iteration. Returning true ends the wait
+  // with core::ErrorCode::Cancelled.
+  std::function<bool()> cancelled;
+  // When true, a poll that finds the target already matching the requested
+  // mode is only accepted after a poll observed the target absent or with a
+  // state token different from previous_state_token. Used after a reboot so a
+  // stale pre-reboot reading cannot satisfy the wait.
+  bool require_leave = false;
+  // Raw state token observed before a reboot (for example "device",
+  // "fastboot" or "fastbootd").
+  std::string previous_state_token;
+};
+
+struct ModeWaitResult {
+  bool reached = false;
+  // True when the target serial is absent while another serial is visible.
+  bool serial_changed = false;
+  std::string changed_serial;
+  // True when the deadline expired before the requested mode was reached.
+  bool timed_out = false;
+  std::string serial;
+  DeviceWaitMode mode = DeviceWaitMode::Any;
+  std::optional<domain::DeviceGroup> device;
+  // Last observed devices and warnings. Also populated for serial-change and
+  // timeout results so callers can refresh their UI.
+  std::vector<domain::DeviceGroup> devices;
+  std::vector<std::string> warnings;
+  std::size_t polls = 0;
+};
+
 struct GetvarResult {
   std::string serial;
   std::string variable;
@@ -62,12 +103,14 @@ class DeviceService {
                          SleepFn sleep = {});
 
   [[nodiscard]] core::Result<DeviceEnumeration> enumerate(
-      const domain::ToolPaths& tools, const platform::ProcessOptions& process) const;
+      const domain::ToolPaths& tools, const platform::ProcessOptions& process,
+      bool resolve_fastboot_codenames = false) const;
 
   // Runs both observations, parses them and groups observations by serial.
   // Duplicate warnings produced by the enumerator and by grouping are merged.
   [[nodiscard]] core::Result<DeviceList> list(const domain::ToolPaths& tools,
-                                              const platform::ProcessOptions& process) const;
+                                              const platform::ProcessOptions& process,
+                                              bool resolve_fastboot_codenames = false) const;
 
   [[nodiscard]] core::Result<domain::DeviceGroup> select(
       const std::optional<std::string>& serial, const domain::ToolPaths& tools,
@@ -86,6 +129,25 @@ class DeviceService {
   [[nodiscard]] core::Result<WaitResult> wait_for(const std::string& serial,
                                                    domain::DeviceState target,
                                                    const WaitOptions& options) const;
+
+  // Polls until the serial is observed in the requested mode:
+  // - Adb matches ADB-side states (device/recovery/sideload/unauthorized/
+  //   offline/authorizing) or any group reported by the adb transport.
+  // - Fastboot matches Fastboot and Fastbootd.
+  // - Any matches rebootable ready states (AdbDevice, Recovery, Sideload,
+  //   Fastboot, Fastbootd).
+  // If the target serial is absent while another serial is visible, returns
+  // immediately with serial_changed=true and changed_serial set. If the target
+  // is absent and no devices are visible, keeps polling until the timeout.
+  // With mode==Fastboot and auto_enter_fastboot, a ready ADB target is rebooted
+  // once with `adb -s <serial> reboot bootloader`. With require_leave, a
+  // matching target is accepted only after a poll observed it absent or with a
+  // state token other than previous_state_token. Four consecutive observation
+  // failures (>3) return the original observation error; a cancellation
+  // callback returning true returns ErrorCode::Cancelled.
+  [[nodiscard]] core::Result<ModeWaitResult> wait_for_mode(
+      const std::string& serial, DeviceWaitMode mode,
+      const ModeWaitOptions& options) const;
 
   // Selects a fastboot device, sends `adb reboot bootloader` when needed, then
   // waits until adb no longer reports the serial and fastboot reports it.

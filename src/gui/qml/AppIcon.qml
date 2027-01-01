@@ -130,6 +130,21 @@ Canvas {
       _rect(ctx, 3, 4, 18, 16, 2.2, false)
       _path(ctx, [7, 9, 11, 12, 7, 15], false, false)
       _line(ctx, 13, 15, 17, 15)
+    } else if (name === "ai") {
+      _rect(ctx, 3, 4, 18, 13, 2.4, false)
+      _path(ctx, [8, 17, 8, 21, 13, 17], false, false)
+      _line(ctx, 7, 9, 17, 9)
+      _line(ctx, 7, 13, 14, 13)
+    } else if (name === "settings") {
+      _line(ctx, 4, 7, 20, 7)
+      _line(ctx, 4, 12, 20, 12)
+      _line(ctx, 4, 17, 20, 17)
+      _circle(ctx, 9, 7, 2)
+      _circle(ctx, 15, 12, 2)
+      _circle(ctx, 10, 17, 2)
+    } else if (name === "send") {
+      _path(ctx, [3, 20, 21, 12, 3, 4, 6, 12], true, false)
+      _line(ctx, 6, 12, 13, 12)
     } else if (name === "clock") {
       _circle(ctx, 12, 12, 9)
       _path(ctx, [12, 7, 12, 12, 16, 14], false, false)
@@ -156,7 +171,8 @@ Canvas {
       ctx.beginPath()
       ctx.arc(12, 12, 8, -Math.PI * 0.25, Math.PI * 1.25)
       ctx.stroke()
-      _path(ctx, [16, 3, 20, 3, 20, 7], false, false)
+      // Arrow at the clockwise end of the arc, pointing along the clockwise tangent.
+      _path(ctx, [7.8, 4.9, 7.3, 8.0, 4.7, 5.4], true, true)
     } else if (name === "close") {
       _line(ctx, 6, 6, 18, 18)
       _line(ctx, 18, 6, 6, 18)
@@ -235,6 +251,9 @@ Canvas {
       _path(ctx, [3, 7, 10, 7, 12, 9, 21, 9, 21, 20, 3, 20], true, false)
     } else if (name === "check") {
       _path(ctx, [5, 12, 10, 17, 19, 7], false, false)
+    } else if (name === "copy") {
+      _rect(ctx, 8, 8, 11, 12, 1.6, false)
+      _path(ctx, [5, 16, 5, 4, 15, 4], false, false)
     } else if (name === "warning") {
       _path(ctx, [12, 3, 22, 20, 2, 20], true, false)
       _line(ctx, 12, 9, 12, 14.5)

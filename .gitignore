@@ -9,3 +9,13 @@ __pycache__/
 /docs/*.md
 /docs/**/*.md
 /assets/README.md
+
+# Secrets, local AI runtime data and user settings must never enter the repo.
+.env
+.env.local
+.env.*.local
+server/.env
+/ai/
+/data/
+/settings.json
+node_modules/

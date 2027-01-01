@@ -66,12 +66,12 @@ core::Error token_mismatch_error(const std::string& serial, domain::RebootTarget
                      request_context(serial, target)};
 }
 
-std::string_view tool_name(domain::RebootTarget target) {
-  return target == domain::RebootTarget::Fastbootd ? "fastboot" : "adb";
+std::string_view tool_name(domain::RebootMode mode) {
+  return mode == domain::RebootMode::Fastboot ? "fastboot" : "adb";
 }
 
-std::string_view path_option(domain::RebootTarget target) {
-  return target == domain::RebootTarget::Fastbootd ? "--fastboot-path" : "--adb-path";
+std::string_view path_option(domain::RebootMode mode) {
+  return mode == domain::RebootMode::Fastboot ? "--fastboot-path" : "--adb-path";
 }
 
 }  // namespace
@@ -116,33 +116,29 @@ core::Result<PreparedReboot> RebootService::prepare_reboot(
                        device_context(device, request.target)};
   }
 
-  if (request.target == domain::RebootTarget::Fastbootd) {
-    if (device.state != domain::DeviceState::Fastboot &&
-        device.state != domain::DeviceState::Fastbootd) {
-      return core::Error{core::ErrorCode::WrongDeviceState,
-                         "device '" + device.serial + "' is in state '" +
-                             std::string(domain::to_string(device.state)) +
-                             "', not fastboot",
-                         "reboot the device into the bootloader first (for example with "
-                         "'ft reboot bootloader'), then retry FastbootD",
-                         device_context(device, request.target)};
-    }
-  } else {
-    const bool adb_ready = device.state == domain::DeviceState::AdbDevice ||
-                           device.state == domain::DeviceState::Recovery ||
-                           device.state == domain::DeviceState::Sideload;
-    if (!adb_ready || device.find(domain::DeviceTransport::Adb) == nullptr) {
-      return core::Error{core::ErrorCode::WrongDeviceState,
-                         "device '" + device.serial + "' is in state '" +
-                             std::string(domain::to_string(device.state)) +
-                             "', not an ADB device",
-                         "connect the device to Android with USB debugging authorized, "
-                         "or use a fastboot target",
-                         device_context(device, request.target)};
-    }
+  const bool adb_ready =
+      (device.state == domain::DeviceState::AdbDevice ||
+       device.state == domain::DeviceState::Recovery ||
+       device.state == domain::DeviceState::Sideload) &&
+      device.find(domain::DeviceTransport::Adb) != nullptr;
+  const bool fastboot_ready =
+      (device.state == domain::DeviceState::Fastboot ||
+       device.state == domain::DeviceState::Fastbootd) &&
+      device.find(domain::DeviceTransport::Fastboot) != nullptr;
+  if (!adb_ready && !fastboot_ready) {
+    return core::Error{core::ErrorCode::WrongDeviceState,
+                       "device '" + device.serial + "' is in state '" +
+                           std::string(domain::to_string(device.state)) +
+                           "', not in a rebootable ADB or fastboot state",
+                       "connect the device with USB debugging authorized, or boot it "
+                       "into the bootloader/fastboot",
+                       device_context(device, request.target)};
   }
+  const domain::RebootMode mode =
+      fastboot_ready ? domain::RebootMode::Fastboot : domain::RebootMode::Adb;
 
-  auto command = domain::build_reboot_command(request.target, tools, device.serial);
+  auto command =
+      domain::build_reboot_command(request.target, mode, tools, device.serial);
   if (!command.ok()) {
     return command.error();
   }
@@ -150,6 +146,7 @@ core::Result<PreparedReboot> RebootService::prepare_reboot(
   PreparedReboot prepared;
   prepared.device = device;
   prepared.command = command.take();
+  prepared.mode = mode;
   return prepared;
 }
 
@@ -174,7 +171,8 @@ core::Result<void> RebootService::reboot(const RebootRequest& request,
   }
 
   auto run = run_tool(runner_, prepared.value().command.argv, processes.execute,
-                      tool_name(request.target), path_option(request.target));
+                      tool_name(prepared.value().mode),
+                      path_option(prepared.value().mode));
   if (!run.ok()) {
     return run.error();
   }

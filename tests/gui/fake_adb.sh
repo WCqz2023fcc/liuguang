@@ -2,7 +2,16 @@
 # Deterministic adb stand-in for the headless GUI smoke test.
 case " $* " in
   *" devices -l "*)
-    printf 'List of devices attached\nGUISERIAL\tdevice product:ft model:GuiSmoke device:guismoke\n'
+    printf 'List of devices attached\n'
+    if [ -n "${FT_FAKE_ADB_STATE_DIR:-}" ]; then
+      now="$(date +%s%N)"
+      wake_at="$(cat "${FT_FAKE_ADB_STATE_DIR}/reboot_until" 2>/dev/null || printf '0')"
+      if [ "${now}" -ge "${wake_at}" ] 2>/dev/null; then
+        printf 'GUISERIAL\tdevice product:ft model:GuiSmoke device:guismoke\n'
+      fi
+    else
+      printf 'GUISERIAL\tdevice product:ft model:GuiSmoke device:guismoke\n'
+    fi
     ;;
   *" shell df -k /data "*)
     printf 'Filesystem       1K-blocks      Used Available Use%% Mounted on\n'
@@ -57,6 +66,11 @@ case " $* " in
     printf 'Enforcing\n'
     ;;
   *" reboot "*)
+    if [ -n "${FT_FAKE_ADB_STATE_DIR:-}" ]; then
+      delay_ms="${FT_FAKE_ADB_REBOOT_MS:-600}"
+      at=$(( $(date +%s%N) + delay_ms * 1000000 ))
+      printf '%s' "${at}" > "${FT_FAKE_ADB_STATE_DIR}/reboot_until"
+    fi
     ;;
   *)
     printf 'fake adb: unsupported arguments\n' >&2

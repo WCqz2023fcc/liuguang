@@ -1,0 +1,59 @@
+# 使用时：
+#   1. 替换 api.example.com 与证书路径；
+#   2. 服务端 .env 设置为 HOST=127.0.0.1、TRUST_PROXY=true；
+#   3. 如果使用 CDN/第二层反代，需要按其真实客户端 IP 语义调整 X-Forwarded-For。
+
+# 分享码与回执码在 URL 路径中，默认访问日志会记下完整请求行。这组 map +
+# log_format 把 /api/recipes/<code>、/api/diagnostics/<code> 掩码为 :code；
+# 若与其他站点共用 access_log 格式，请改用等价过滤，避免码进入日志。
+map $uri $liuguang_log_path {
+    default $uri;
+    ~^/api/recipes/[^/]+$ /api/recipes/:code;
+    ~^/api/diagnostics/[^/]+$ /api/diagnostics/:code;
+}
+
+log_format liuguang_masked '$remote_addr - $remote_user [$time_local] "$request_method $liuguang_log_path $server_protocol" $status $body_bytes_sent "$http_referer" "$http_user_agent"';
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name api.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name api.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/api.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/api.example.com/privkey.pem;
+
+    # 诊断包分享默认上限 5 MiB，按 JSON 诊断包可能略大；留足余量。
+    client_max_body_size 8m;
+
+    # 默认 combined 格式不记录 Authorization 请求头；不要添加
+    # $http_authorization，也不要把查询串之外的凭据放进 URL。
+    access_log /var/log/nginx/liuguang-access.log liuguang_masked;
+    error_log  /var/log/nginx/liuguang-error.log;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+    location / {
+        proxy_pass http://127.0.0.1:8800;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Connection "";
+
+        # SSE 不缓冲。
+        proxy_buffering off;
+        proxy_request_buffering off;
+        gzip off;
+
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+}

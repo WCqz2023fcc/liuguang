@@ -82,6 +82,13 @@ if [[ -z "${version}" ]]; then
   echo "package-windows: could not read the project version" >&2
   exit 1
 fi
+ai_runtime_dir="${FT_AI_RUNTIME_DIR:-${root}/build/ai-runtime/windows}"
+if [[ ! -x "${ai_runtime_dir}/node.exe" ||
+      ! -f "${ai_runtime_dir}/dsh/lib/bin.js" ]]; then
+  echo "package-windows: complete Windows AI runtime not found at ${ai_runtime_dir}" >&2
+  echo "package-windows: run ./scripts/build-ai-runtime.sh windows first" >&2
+  exit 1
+fi
 qt_version="$(sed -n 's/^QT_VERSION = //p' "${qt_dir}/mkspecs/qconfig.pri" | head -n 1)"
 qt_version="${qt_version:-6.10.2}"
 platform_tools_version="$(sed -n 's/^Pkg.Revision=//p' "${tools_dir}/source.properties" | head -n 1)"
@@ -104,7 +111,8 @@ done
 
 package_name="liuguang-${version}-windows-x86_64"
 package_dir="${dist_root}/${package_name}"
-archive="${dist_root}/${package_name}.exe"
+archive_name="流光工具箱v${version}.exe"
+archive="${dist_root}/${archive_name}"
 
 case "${package_dir}" in
   "${dist_root}"/liuguang-*-windows-x86_64) ;;
@@ -122,6 +130,11 @@ mkdir -p \
 
 install -m 0644 "${build_dir}/ft.exe" "${package_dir}/ft.exe"
 install -m 0644 "${build_dir}/ft-gui.exe" "${package_dir}/ft-gui.exe"
+mkdir -p "${package_dir}/plugins"
+cp -a "${root}/plugins/liuguang-assistant-prompt" \
+  "${package_dir}/plugins/liuguang-dsh-assistant-prompt"
+"${root}/scripts/stage-ai-package.sh" \
+  "${package_dir}/ai" "${ai_runtime_dir}"
 
 for file in adb.exe fastboot.exe AdbWinApi.dll AdbWinUsbApi.dll NOTICE.txt source.properties; do
   install -m 0644 "${tools_dir}/${file}" "${package_dir}/tools/platform-tools/windows/${file}"
@@ -276,6 +289,50 @@ if [[ ! -s "${tmp_dir}/ft-gui-demo.png" ]]; then
   exit 1
 fi
 
+# The bundled Windows AI runtime must at least start under Wine. It contains
+# only the official Node executable and the DSH package; no Liuguang settings,
+# API keys or device tokens.
+if ! (
+  cd "${package_dir}"
+  "${wine_bin}" ./ai/dsh-runtime/node.exe --version >"${tmp_dir}/node-version.txt" \
+    2>"${tmp_dir}/node-version.err"
+); then
+  echo "package-windows: bundled node.exe failed to start under Wine" >&2
+  cat "${tmp_dir}/node-version.err" >&2
+  exit 1
+fi
+if ! grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+' "${tmp_dir}/node-version.txt"; then
+  echo "package-windows: bundled node.exe did not report a version" >&2
+  cat "${tmp_dir}/node-version.txt" >&2
+  exit 1
+fi
+if ! (
+  cd "${package_dir}"
+  DSH_HOME="$(winepath -w "${tmp_dir}/dsh-home")" "${wine_bin}" ./ai/dsh-runtime/node.exe \
+    ./ai/dsh-runtime/dsh/lib/bin.js --version >"${tmp_dir}/dsh-version.txt" \
+    2>"${tmp_dir}/dsh-version.err"
+); then
+  echo "package-windows: bundled DSH runtime failed to start under Wine" >&2
+  cat "${tmp_dir}/dsh-version.err" >&2
+  exit 1
+fi
+if [[ ! -s "${tmp_dir}/dsh-version.txt" ]]; then
+  echo "package-windows: bundled DSH runtime did not report a version" >&2
+  cat "${tmp_dir}/dsh-version.err" >&2
+  exit 1
+fi
+if [[ ! -f "${package_dir}/ai/dsh-home/profiles/liuguang/package.json" ||
+      ! -f "${package_dir}/ai/dsh-home/profiles/liuguang/node_modules/liuguang-dsh-assistant-prompt/index.js" ]]; then
+  echo "package-windows: packaged AI home template or prompt plugin is missing" >&2
+  exit 1
+fi
+if [[ -n "$(find "${package_dir}/ai" -type f \
+    \( -name 'device-token' -o -name 'api-key.txt' -o -name 'settings.json' \) \
+    -print -quit)" ]]; then
+  echo "package-windows: package contains user AI secrets or settings" >&2
+  exit 1
+fi
+
 rm -f -- "${archive}" "${archive}.sha256"
 payload="${tmp_dir}/liuguang-windows.7z"
 if ! (cd "${package_dir}" && 7z a -t7z -mx=5 "${payload}" . >/dev/null); then
@@ -299,7 +356,7 @@ if ! "${wine_bin}" "${rcedit}" "${archive_win}" \
     --set-version-string "ProductName" "Liuguang" \
     --set-version-string "FileDescription" "流光 Liuguang" \
     --set-version-string "CompanyName" "袙褬" \
-    --set-version-string "OriginalFilename" "${package_name}.exe" \
+    --set-version-string "OriginalFilename" "${archive_name}" \
     --set-version-string "LegalCopyright" "Copyright (c) 袙褬" \
     >"${tmp_dir}/rcedit.log" 2>&1; then
   echo "package-windows: failed to stamp icon and version info onto the single-file exe" >&2
@@ -307,7 +364,7 @@ if ! "${wine_bin}" "${rcedit}" "${archive_win}" \
   exit 1
 fi
 
-(cd "${dist_root}" && sha256sum "${package_name}.exe" >"${package_name}.exe.sha256")
+(cd "${dist_root}" && sha256sum "${archive_name}" >"${archive_name}.sha256")
 
 echo "package-windows: created ${archive}"
 echo "package-windows: sha256 ${archive}.sha256"

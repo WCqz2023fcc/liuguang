@@ -16,6 +16,8 @@
 
 #include "gui/app_backend.h"
 #include "gui/device_list_model.h"
+#include "gui/notification_center.h"
+#include "gui/toast_center.h"
 #include "gui/window_chrome.h"
 #include "services/tool_locator.h"
 
@@ -129,7 +131,10 @@ int main(int argc, char** argv) {
   const std::string fastboot = locator.resolve("fastboot", fastboot_override);
 
   qmlRegisterType<ft::gui::AppBackend>("Ft.Gui", 1, 0, "AppBackend");
+  qmlRegisterType<ft::gui::AiController>("Ft.Gui", 1, 0, "AiController");
   qmlRegisterType<ft::gui::DeviceListModel>("Ft.Gui", 1, 0, "DeviceListModel");
+  qmlRegisterType<ft::gui::NotificationCenter>("Ft.Gui", 1, 0, "NotificationCenter");
+  qmlRegisterType<ft::gui::ToastCenter>("Ft.Gui", 1, 0, "ToastCenter");
   qmlRegisterType<ft::gui::WindowChrome>("Ft.Gui", 1, 0, "WindowChrome");
 
   QQmlApplicationEngine engine;

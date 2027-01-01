@@ -1,0 +1,28 @@
+# 使用时：
+#   1. 把 api.example.com 换成已解析到本机的域名；
+#   2. 服务端 .env 设置为 HOST=127.0.0.1、TRUST_PROXY=true；
+#   3. Caddy 自动申请/续期证书，不要关闭自动 HTTPS。
+api.example.com {
+	reverse_proxy 127.0.0.1:8800 {
+		# 让 SSE 立即向下游刷新。
+		flush_interval -1
+	}
+
+	request_body {
+		# 诊断包分享默认上限 5 MiB；留足余量。
+		max_size 8MB
+	}
+
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	# Caddy 默认会脱敏访问日志中的 Authorization / Proxy-Authorization /
+	# Cookie / Set-Cookie，且不应开启全局 log_credentials。
+	# 分享码/回执码在 URL 路径中，默认访问日志仍会记录完整 URI；如使用分享功能，
+	# 请对 request>uri 做日志过滤或关闭访问日志，或改用 nginx 示例的掩码格式。
+	log {
+		output file /var/log/caddy/liuguang-access.log {
+			roll_size 20mb
+			roll_keep 5
+		}
+	}
+}

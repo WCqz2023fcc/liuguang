@@ -19,6 +19,10 @@ struct DeviceRecord {
   bool fastboot = false;
 };
 
+// Display value for the codename field. A fastboot device that did not expose
+// a product/codename is shown as unknown instead of an empty placeholder.
+[[nodiscard]] QString device_codename_display(const QString& codename, bool fastboot);
+
 // Registered with qmlRegisterType so QML can use the same model class directly
 // if needed; the main window currently binds to AppBackend::devices.
 class DeviceListModel : public QAbstractListModel {

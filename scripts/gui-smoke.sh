@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# Headless QML smoke test:
+#   - fake adb/fastboot devices are listed and a fastboot product codename is resolved
+#   - getvar / wait / ADB metrics / device details run through the GUI backend
+#   - direct quick reboots (system -> FastbootD) execute without any confirmation
+#     dialog; the task capsule and navigation keep working while busy
+#   - the demo shell renders a 1280x800 screenshot without QML runtime errors
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,6 +29,36 @@ timeout 30 "${gui}" --smoke \
 
 if ! grep -q '^Devices: 2$' "${log_file}"; then
   echo "gui smoke: expected the fake adb/fastboot devices to be listed" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
+if ! grep -q '^Smoke device: GUIFB codename=guifb$' "${log_file}"; then
+  echo "gui smoke: fastboot codename was not resolved through getvar product" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
+if ! grep -q 'Smoke: navigation while busy accepted' "${log_file}"; then
+  echo "gui smoke: navigation was blocked while an operation was running" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
+if ! grep -q 'Smoke: capsule running' "${log_file}"; then
+  echo "gui smoke: the task capsule never entered the running state" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
+if ! grep -q 'Smoke: capsule success' "${log_file}"; then
+  echo "gui smoke: the task capsule never reported success" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
+if grep -q 'Smoke: capsule error' "${log_file}"; then
+  echo "gui smoke: the task capsule reported an unexpected failure" >&2
+  cat "${log_file}" >&2
+  exit 1
+fi
+if grep -q 'Smoke: auto-confirming' "${log_file}"; then
+  echo "gui smoke: quick reboots still went through a confirmation step" >&2
   cat "${log_file}" >&2
   exit 1
 fi
@@ -86,5 +122,6 @@ if grep -Eq 'ReferenceError|TypeError|QQmlApplicationEngine failed|Binding loop|
   exit 1
 fi
 
-echo "gui smoke: Qt Quick window constructed, listed 2 fake devices, ran getvar, wait, metrics, device details and quick reboots"
+echo "gui smoke: Qt Quick window constructed, listed 2 fake devices, ran getvar, wait, metrics and device details"
+echo "gui smoke: direct quick reboots ran without confirmation; fastboot codename, navigation and capsule transitions were exercised"
 echo "gui smoke: demo shell rendered a 1280x800 screenshot"

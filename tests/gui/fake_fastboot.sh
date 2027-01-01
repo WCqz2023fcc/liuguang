@@ -4,6 +4,10 @@ case " $* " in
   *" devices -l "*)
     printf 'GUIFB\tfastboot\n'
     ;;
+  *" getvar product "*)
+    printf '(bootloader) product: guifb\n' >&2
+    printf 'Finished. Total time: 0.001s\n'
+    ;;
   *" getvar "*)
     printf '(bootloader) current-slot: a\n' >&2
     printf 'Finished. Total time: 0.001s\n'

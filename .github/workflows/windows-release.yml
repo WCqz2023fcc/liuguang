@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build p7zip-full xvfb \
+          sudo apt-get install -y cmake ninja-build p7zip-full unzip xvfb \
             g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix \
             wine wine64 wine32:i386
 
@@ -38,6 +38,9 @@ jobs:
 
       - name: Fetch Windows platform-tools
         run: ./scripts/fetch-platform-tools.sh windows
+
+      - name: Build Windows AI runtime (Node.js + DSH)
+        run: ./scripts/build-ai-runtime.sh windows
 
       - name: Build Qt Quick GUI for Windows (static MinGW runtime)
         run: |
@@ -57,13 +60,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: liuguang-windows
-          path: dist/liuguang-*-windows-x86_64.exe*
+          path: |
+            dist/流光工具箱*.exe
+            dist/流光工具箱*.exe.sha256
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/liuguang-*-windows-x86_64.exe
-            dist/liuguang-*-windows-x86_64.exe.sha256
+            dist/流光工具箱*.exe
+            dist/流光工具箱*.exe.sha256
           fail_on_unmatched_files: true

@@ -23,17 +23,30 @@ Card {
         font.weight: Font.DemiBold
       }
       Item { Layout.fillWidth: true }
-      Text {
+      AnimatedText {
         text: root.backend.resourceCaption
         color: root.theme.textMuted
-        font.pixelSize: root.theme.fontTiny
+        pixelSize: root.theme.fontTiny
+        elide: Text.ElideRight
+        maximumLineCount: 1
       }
     }
 
     RowLayout {
+      id: ringsRow
       Layout.fillWidth: true
       Layout.preferredHeight: 110
       spacing: 2
+      opacity: root.backend.hasDevice ? 1 : 0.72
+      Behavior on opacity {
+        NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+      }
+      transform: Translate {
+        y: root.backend.hasDevice ? 0 : 4
+        Behavior on y {
+          NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+        }
+      }
 
       RingMetric {
         theme: root.theme

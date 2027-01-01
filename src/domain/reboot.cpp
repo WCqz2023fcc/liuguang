@@ -40,6 +40,16 @@ std::optional<RebootTarget> reboot_target_from_token(std::string_view token) {
   return std::nullopt;
 }
 
+std::string_view to_string(RebootMode mode) {
+  switch (mode) {
+    case RebootMode::Adb:
+      return "adb";
+    case RebootMode::Fastboot:
+      return "fastboot";
+  }
+  return "adb";
+}
+
 std::string reboot_risk_note(RebootTarget target) {
   switch (target) {
     case RebootTarget::System:
@@ -50,7 +60,7 @@ std::string reboot_risk_note(RebootTarget target) {
     case RebootTarget::Bootloader:
       return "reboots the device into the bootloader; unsaved data in running apps may be lost";
     case RebootTarget::Fastbootd:
-      return "reboots the device into FastbootD; the device must already be in fastboot mode";
+      return "reboots the device into FastbootD; the device must support userspace fastboot";
     case RebootTarget::Edl:
       return "EDL (9008) entry is device-specific and is not supported by this tool";
   }
@@ -65,19 +75,37 @@ core::Error edl_reboot_unsupported_error() {
       {"target: edl"}};
 }
 
-core::Result<Command> build_reboot_command(RebootTarget target, const ToolPaths& tools,
+core::Result<Command> build_reboot_command(RebootTarget target, RebootMode mode,
+                                           const ToolPaths& tools,
                                            std::string_view serial) {
   if (target == RebootTarget::Edl) {
     return edl_reboot_unsupported_error();
   }
 
   Command command;
-  if (target == RebootTarget::Fastbootd) {
+  if (mode == RebootMode::Fastboot) {
     FastbootCommandBuilder builder(tools.fastboot);
     if (!serial.empty()) {
       builder.serial(std::string(serial));
     }
-    command = builder.reboot("fastboot");
+    switch (target) {
+      case RebootTarget::System:
+        // Platform-tools rejects "fastboot reboot system"; a plain reboot
+        // returns to Android.
+        command = builder.reboot();
+        break;
+      case RebootTarget::Recovery:
+        command = builder.reboot("recovery");
+        break;
+      case RebootTarget::Bootloader:
+        command = builder.reboot("bootloader");
+        break;
+      case RebootTarget::Fastbootd:
+        command = builder.reboot("fastboot");
+        break;
+      case RebootTarget::Edl:
+        break;
+    }
   } else {
     AdbCommandBuilder builder(tools.adb);
     if (!serial.empty()) {
@@ -94,6 +122,8 @@ core::Result<Command> build_reboot_command(RebootTarget target, const ToolPaths&
         command = builder.reboot("bootloader");
         break;
       case RebootTarget::Fastbootd:
+        command = builder.reboot("fastboot");
+        break;
       case RebootTarget::Edl:
         break;
     }

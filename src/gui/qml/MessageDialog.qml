@@ -13,6 +13,9 @@ Popup {
   property string hintText: ""
   property string detailsText: ""
   property string actionLabel: "关闭"
+  property string secondaryLabel: ""
+
+  signal secondaryClicked()
 
   parent: Overlay.overlay
   width: Math.min(560, parent ? parent.width - 80 : 560)
@@ -77,6 +80,7 @@ Popup {
       lines.push("tool exit status: " + error.exitStatus)
     root.detailsText = lines.join("\n")
     root.actionLabel = "关闭"
+    root.secondaryLabel = ""
     root.open()
   }
 
@@ -87,6 +91,18 @@ Popup {
     root.hintText = ""
     root.detailsText = ""
     root.actionLabel = "关闭"
+    root.secondaryLabel = ""
+    root.open()
+  }
+
+  function showDiagnostics(title, message) {
+    root.tone = "success"
+    root.heading = title
+    root.bodyText = message
+    root.hintText = "复制路径按钮在下方；默认不会上传，分享前请再检查内容"
+    root.detailsText = ""
+    root.actionLabel = "关闭"
+    root.secondaryLabel = "复制路径"
     root.open()
   }
 
@@ -196,6 +212,17 @@ Popup {
     RowLayout {
       Layout.fillWidth: true
       Item { Layout.fillWidth: true }
+      FtButton {
+        visible: root.secondaryLabel.length > 0
+        theme: root.theme
+        text: root.secondaryLabel
+        variant: "outline"
+        iconName: "copy"
+        onClicked: {
+          root.secondaryClicked()
+          root.close()
+        }
+      }
       FtButton {
         theme: root.theme
         text: root.actionLabel

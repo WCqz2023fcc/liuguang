@@ -24,6 +24,7 @@ struct RebootRequest {
 struct PreparedReboot {
   domain::DeviceGroup device;
   domain::Command command;
+  domain::RebootMode mode = domain::RebootMode::Adb;
 };
 
 // Deterministic confirmation token bound to the target and selected serial.
@@ -33,8 +34,9 @@ class RebootService {
  public:
   explicit RebootService(platform::Runner runner = platform::run);
 
-  // Read-only precheck: selects exactly one device, verifies the state needed
-  // for the target and builds the command. EDL returns a Usage error.
+  // Read-only precheck: selects exactly one device, chooses the command family
+  // from its current ADB or Fastboot mode, and builds the command. EDL returns
+  // a Usage error.
   [[nodiscard]] core::Result<PreparedReboot> prepare_reboot(
       const RebootRequest& request, const domain::ToolPaths& tools,
       const platform::ProcessOptions& observe_process) const;

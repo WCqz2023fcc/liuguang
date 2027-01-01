@@ -12,6 +12,10 @@ This package contains:
                          backup/verify/restore)
   ft-gui.exe             Qt 6 Quick / QML GUI (embedded Liuguang icon)
   Qt 6 DLLs, plugins and QML modules
+  plugins\liuguang-assistant-prompt\
+                         bundled DSH prompt plugin (installed into Liuguang's own profile)
+  ai\dsh-runtime\        self-contained Windows node.exe + DSH runtime
+  ai\dsh-home\           clean DSH profile template seeded into Liuguang's data directory
   tools\platform-tools\windows\
                          bundled adb.exe, fastboot.exe and required adb DLLs
                          (@PLATFORM_TOOLS_VERSION@)
@@ -33,8 +37,40 @@ Qt runtime:
   (LGPLv3). See licenses\LGPL-3.0.txt and licenses\Qt-README.md.
 
 Safety:
-  flash/erase/restore/reboot require explicit confirmation. EDL (9008) is not
-  supported because entry commands differ by device model and SoC.
+  The CLI requires explicit confirmation for flash/erase/restore/reboot
+  (--yes-i-know or interactive TTY confirmation); the service layer keeps
+  target-bound confirmation tokens and pre-write rechecks.
+  In the GUI only AI operations and one confirmation before a recipe replay
+  show a dialog. Direct flash/erase/backup/verify/restore/reboot and mode
+  switches run after service preflight without a confirmation dialog. Every
+  AI action (including high-risk flash/erase) confirms with one click on
+  “确认”; risk level and warning text remain visible, with no risk checkbox
+  and no typed phrase. AI settings are a panel opened from the AI assistant
+  (account/quota, API source/model, access level, prompt plugin, plugins,
+  usage, runtime status; the plugins category lists installed DSH plugins and
+  can enable/disable or import an unpacked local plugin directory). Recipe
+  replay confirms once before starting (device,
+  model, slot, steps, files and risk), allows replay-only file re-selection,
+  treats SHA-256 mismatches as orange Toast warnings only, and waits for the
+  device by serial across ADB/fastboot/fastbootd mode switches. EDL (9008) is
+  not supported because entry commands differ by device model and SoC.
+
+AI assistant:
+  Open AI settings; the default official quota source is
+  https://8.133.162.243.sslip.io/v1 (HTTPS). It registers a device and manages
+  its token automatically, while "自定义 BYOK" lets you enter an
+  OpenAI-compatible Base URL, API key and model. Daily use of the official
+  source requires signing in with GitHub from AI settings -> 账号与额度; the
+  send box unlocks after login and locks again after unbind.
+  The self-contained Node.js + DSH runtime is bundled under ai\dsh-runtime
+  with a Windows node.exe; no system Node or separate DSH installation is
+  needed. The clean profile template under ai\dsh-home is copied into
+  Liuguang's data directory on first use. The prompt plugin is copied into
+  Liuguang's own DSH profile automatically; if disabled or missing, the
+  built-in prompt is used. Session history is stored as plaintext JSONL under
+  the profile's sessions directory. No API key, device token or settings file
+  is included in this package. Node and DSH license texts are in
+  ai\dsh-runtime\LICENSE-node.txt and LICENSE-dsh.txt.
 
 Platform notes:
   Cross-compiled on Linux with MinGW-w64 (POSIX threads) and the
@@ -42,7 +78,9 @@ Platform notes:
   packaging validation ran under Wine (CLI plus an offscreen GUI demo
   screenshot). Native Windows GUI testing and real-device USB testing remain
   pending and must be verified on Windows with real platform-tools and a
-  connected Android device.
+  connected Android device. AI-initiated flashing and device-mode waits are
+  experimental; please open an Issue with logs if they misbehave on your
+  device.
 
 Headless check (the qoffscreen platform plugin is included):
   set QT_QPA_PLATFORM=offscreen

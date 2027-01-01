@@ -707,7 +707,7 @@ Item {
             }
 
             Text {
-              text: "刷入、擦除与恢复必须经过预检、风险说明和显式勾选确认，确认令牌绑定目标设备、分区与镜像指纹，界面不直接启动 adb/fastboot，也不包含 WebView / WebEngine"
+              text: "刷入、擦除、恢复、备份与重启在服务预检后直接执行，不再弹出确认框；仅 AI 操作与配方回放开始前弹出确认，高风险同样单击确认并保留风险提示。确认令牌仍绑定目标设备、分区与镜像指纹；界面不直接启动 adb/fastboot，也不包含 WebView / WebEngine"
               color: root.theme.textMuted
               font.pixelSize: root.theme.fontTiny
               wrapMode: Text.WordWrap

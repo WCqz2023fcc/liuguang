@@ -10,6 +10,10 @@ This package contains:
   share/qt6/qml/         bundled Qt 6 QML modules
   share/applications/    liuguang.desktop desktop entry
   share/icons/hicolor/   Liuguang app icons (16 to 512 px)
+  share/liuguang/plugins/liuguang-assistant-prompt/
+                         bundled DSH prompt plugin (installed into Liuguang's own profile)
+  ai/dsh-runtime/        self-contained Node.js + DSH runtime (no system Node needed)
+  ai/dsh-home/           clean DSH profile template seeded into Liuguang's data directory
   tools/platform-tools/linux/
                          bundled adb and fastboot (@PLATFORM_TOOLS_VERSION@)
   licenses/              LGPLv3, MIT, NOTICE and platform-tools license data
@@ -37,8 +41,46 @@ Qt runtime:
   licenses/LGPL-3.0.txt and licenses/Qt-README.md.
 
 Safety:
-  flash/erase/restore/reboot require explicit confirmation. EDL (9008) is not
-  supported because entry commands differ by device model and SoC.
+  The CLI still requires explicit confirmation for flash/erase/restore/reboot
+  (--yes-i-know or interactive TTY confirmation); the service layer keeps
+  target-bound confirmation tokens and pre-write rechecks.
+  In the GUI only AI operations and one confirmation before a recipe replay
+  show a dialog. Direct flash/erase/backup/verify/restore/reboot and mode
+  switches run after service preflight without a confirmation dialog. Every
+  AI action (including high-risk flash/erase) confirms with one click on
+  “确认”; risk level and warning text remain visible, with no risk checkbox
+  and no typed phrase. AI settings are a panel opened from the AI assistant
+  (account/quota, API source/model, access level, prompt plugin, plugins,
+  usage, runtime status; the plugins category lists installed DSH plugins and
+  can enable/disable or import an unpacked local plugin directory). Recipe
+  replay confirms once before starting (device/model/slot/steps/files/risk),
+  reuses recorded paths whose SHA-256 matches, allows replay-only file
+  re-selection (SHA-256 mismatches are only an orange Toast warning; missing
+  or unreadable files are blocking errors), and waits for the device by serial
+  across ADB/fastboot/fastbootd mode switches. EDL (9008) is not supported
+  because entry commands differ by device model and SoC.
+  The AI assistant exposes only Liuguang's seven local tools. Every AI action
+  goes through Liuguang's confirmation dialog; the AI has no shell or
+  arbitrary command tool.
+
+AI assistant:
+  Open AI settings; the default official quota source is
+  https://8.133.162.243.sslip.io/v1 (HTTPS). It registers a device and manages
+  its token automatically, while "自定义 BYOK" lets you enter an
+  OpenAI-compatible Base URL, API key and model. Daily use of the official
+  source requires signing in with GitHub from AI settings -> 账号与额度; the
+  send box unlocks after login and locks again after unbind.
+  A self-contained Node.js + DSH runtime is bundled under ai/dsh-runtime, so
+  no system Node or separate DSH installation is needed. The clean profile
+  template under ai/dsh-home is copied into Liuguang's data directory on
+  first use; user data defaults to ~/.local/share/liuguang and can be
+  overridden with LIUGUANG_DATA_DIR. Node and DSH license texts are in
+  ai/dsh-runtime/LICENSE-node.txt and LICENSE-dsh.txt.
+  The prompt plugin in share/liuguang/plugins and ai/dsh-home is copied into
+  Liuguang's own DSH profile automatically. If it is disabled or missing, the
+  built-in prompt is used. Session history is stored as plaintext JSONL under
+  the profile's sessions directory. No API key, device token or settings file
+  is included in this package.
 
 Platform notes:
   Built on @BUILD_OS@ with system Qt @QT_VERSION@. The package bundles Qt and
@@ -50,5 +92,9 @@ Platform notes:
 Known limitations:
   - EDL (9008) is not supported.
   - The GUI requires working system graphics drivers and X11/Wayland libraries.
+  - AI-initiated flashing and device-mode waits are experimental; please open
+    an Issue with logs if they misbehave on your device.
+  - Session history reads plaintext JSONL sessions only; older compressed
+    sessions are not migrated or shown.
   - Real-device USB testing in this release cycle was performed on Linux only;
     Windows real-device USB testing remains pending.
