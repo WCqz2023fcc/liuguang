@@ -11,7 +11,7 @@ UI-independent and is also linked by the Qt 6 Quick / QML GUI.
 
 当前进度：M0–M10 已完成，并补充了 ADB 系统与硬件详情、侧栏整页导航、深色玻璃界面、
 AI 助手（DSH 嵌入、官方限额 API/自定义 BYOK、7 个本地工具与确认）、设备档案、刷机配方、
-失败诊断包与 3+4+5 云端分享。v0.2.0 发布包已内置自包含 Node.js + DSH 运行时
+失败诊断包与云端分享。v0.2.0 发布包已内置自包含 Node.js + DSH 运行时
 （Linux `node`、Windows `node.exe`）、干净的 AI profile 模板与提示词插件；默认官方
 来源为 HTTPS `https://8.133.162.243.sslip.io/v1`，每日使用需先在 AI 设置中登录 GitHub。
 发布包同时内置 `adb`/`fastboot`、Qt 运行库与 QML 模块；AI 发起的刷写与设备模式等待为

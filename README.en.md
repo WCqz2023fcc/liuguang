@@ -13,7 +13,7 @@ application icon and the About page use the Liuguang branding.
 Current status: M0–M10 are complete, with additional ADB system and hardware details,
 full-page sidebar navigation, a dark glass interface, an AI assistant (DSH embedding, official
 quota API / custom BYOK, seven local tools and confirmations), device archive, flash recipes,
-failure diagnostics bundles and 3+4+5 cloud sharing. The v0.2.0 release packages bundle a
+failure diagnostics bundles and cloud sharing. The v0.2.0 release packages bundle a
 self-contained Node.js + DSH runtime (Linux `node`, Windows `node.exe`), a clean AI profile
 template and the prompt plugin; the default official source is the HTTPS endpoint
 `https://8.133.162.243.sslip.io/v1`, and daily use requires signing in with GitHub in AI
